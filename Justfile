@@ -24,7 +24,7 @@ coverage:
 gen-api:
     PYTHONPATH=. uv run python scripts/export_openapi.py
 
-# Pull & restart the backend on the VPS.
+# Pull, migrate and restart the backend on the VPS.
 deploy:
     ssh root@machineplay.org deploy-machineplay-backend
 
@@ -32,10 +32,10 @@ deploy:
 logs:
     ssh -t root@machineplay.org 'journalctl -u machineplay -n 200 -f'
 
-# mongodump prod into /root/mp-backup-<timestamp> on the VPS.
+# Back up prod to /var/backups/machineplay on the VPS, keeping the newest two.
 backup:
-    ssh root@machineplay.org 'set -a; . /etc/machineplay/backend.env; set +a; mongodump --uri="$MONGO_URL/$MONGO_DB" --out "/root/mp-backup-$(date +%F-%H%M%S)"'
+    ssh root@machineplay.org backup-machineplay-db
 
-# Run a prod migration by number, e.g. `just migrate 001`. See migrations/README.md.
-migrate num:
-    ssh root@machineplay.org 'cd /root/backend; set -a; . /etc/machineplay/backend.env; set +a; PYTHONPATH=. uv run python migrations/{{num}}_*.py'
+# Apply pending migrations to the local database; `just deploy` does prod's.
+migrate:
+    uv run python -m app.migrate

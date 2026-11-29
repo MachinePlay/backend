@@ -1,25 +1,26 @@
 # Migrations
 
-Plain scripts, applied by hand in numeric order (`NNN_description.py`). Each
-targets whatever `MONGO_URL` / `MONGO_DB` resolve to, and must be
-**idempotent** so a half-applied run can be repeated.
+Scripts named `NNN_description.py`, each defining:
 
-Locally, from `backend/`:
-
-```sh
-PYTHONPATH=. uv run python migrations/001_uuid_to_link.py
+```python
+async def migrate(database: AsyncDatabase[dict[str, Any]]) -> None: ...
 ```
 
-## On production
+`python -m app.migrate` runs, in name order, those the `migrations`
+collection hasn't recorded, and records each once it succeeds
+(`--pending` only lists them). Beanie models work inside a migration, but
+their indexes aren't built until the app starts, so a migration can fix the
+data a new unique index needs. A failed migration isn't recorded and reruns
+from the start next time, so keep each one idempotent.
 
-Back up, pull the new code **without** restarting, migrate, then restart:
+Locally, from `backend/`: `just migrate`.
+
+On production, `just deploy` handles it. When migrations are pending it stops
+the backend, takes a backup, migrates and starts the backend again. Backups
+are `mongodump` archives in `/var/backups/machineplay` on the VPS, and only
+the newest two are kept; `just backup` takes one by hand. If a migration
+fails, the backend stays stopped. Fix it and deploy again, or restore:
 
 ```sh
-just backup                                                    # mongodump snapshot on the VPS
-ssh root@machineplay.org 'cd /root/machineplay && git pull && cd /root/backend && git pull'
-just migrate 001                                               # runs migrations/001_*.py on prod
-ssh root@machineplay.org systemctl restart machineplay
+mongorestore --uri="$MONGO_URL" --drop --gzip --archive=/var/backups/machineplay/<file>
 ```
-
-Don't use `just deploy` here: it pulls and restarts in one step, so new code
-would read old-shaped documents.

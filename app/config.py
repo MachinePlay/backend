@@ -13,55 +13,33 @@ class Settings(BaseSettings):
     # token `aud`. `registry_issuer` must match the registry's
     # `auth.token.issuer`. The key/cert pair signs tokens; each is given inline
     # or by path, and the file wins.
-    registry_host: str = Field(
-        default="registry.machineplay.org", validation_alias="REGISTRY_HOST"
-    )
-    registry_issuer: str = Field(
-        default="machineplay-auth", validation_alias="REGISTRY_ISSUER"
-    )
-    registry_auth_key: str = Field(default="", validation_alias="REGISTRY_AUTH_KEY")
-    registry_auth_key_file: Path | None = Field(
-        default=None, validation_alias="REGISTRY_AUTH_KEY_FILE"
-    )
+    registry_host: str = "registry.machineplay.org"
+    registry_issuer: str = "machineplay-auth"
+    registry_auth_key: str = ""
+    registry_auth_key_file: Path | None = None
     # Embedded in each token's `x5c` header: distribution v3 doesn't trust
     # `kid`-only tokens against its rootcertbundle.
-    registry_auth_cert: str = Field(default="", validation_alias="REGISTRY_AUTH_CERT")
-    registry_auth_cert_file: Path | None = Field(
-        default=None, validation_alias="REGISTRY_AUTH_CERT_FILE"
-    )
-    registry_token_ttl: int = Field(default=300, validation_alias="REGISTRY_TOKEN_TTL")
+    registry_auth_cert: str = ""
+    registry_auth_cert_file: Path | None = None
+    registry_token_ttl: int = 300
     # Where the backend deletes manifests of removed engines; empty skips that.
-    registry_api_url: str = Field(default="", validation_alias="REGISTRY_API_URL")
+    registry_api_url: str = ""
 
-    mongo_url: str = Field(
-        default="mongodb://localhost:27017", validation_alias="MONGO_URL"
-    )
-    mongo_db: str = Field(default="machineplay", validation_alias="MONGO_DB")
+    mongo_url: str = "mongodb://localhost:27017"
+    mongo_db: str = "machineplay"
 
     # Signs session cookies. MUST be overridden in production.
-    secret_key: str = Field(
-        default="dev-insecure-change-me", validation_alias="SECRET_KEY"
-    )
-    cookie_secure: bool = Field(default=False, validation_alias="COOKIE_SECURE")
+    secret_key: str = "dev-insecure-change-me"
+    cookie_secure: bool = False
 
-    github_client_id: str = Field(default="", validation_alias="GITHUB_CLIENT_ID")
-    github_client_secret: str = Field(
-        default="", validation_alias="GITHUB_CLIENT_SECRET"
-    )
+    github_client_id: str = ""
+    github_client_secret: str = ""
     # Must match the GitHub OAuth app's "Authorization callback URL".
-    oauth_redirect_uri: str = Field(
-        default="http://localhost:8000/auth/github/callback",
-        validation_alias="OAUTH_REDIRECT_URI",
-    )
-    frontend_url: str = Field(
-        default="http://localhost:5173", validation_alias="FRONTEND_URL"
-    )
+    oauth_redirect_uri: str = "http://localhost:8000/auth/github/callback"
+    frontend_url: str = "http://localhost:5173"
     # Credentialed CORS needs explicit origins, never "*". The env var is a
     # JSON array.
-    cors_origins: list[str] = Field(
-        default=["http://localhost:5173", "https://machineplay.org"],
-        validation_alias="CORS_ORIGINS",
-    )
+    cors_origins: list[str] = ["http://localhost:5173", "https://machineplay.org"]
 
 
 settings = Settings()

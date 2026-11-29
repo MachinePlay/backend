@@ -11,6 +11,7 @@ class AppException(Exception):
     ):
         self.message = message or self.message
         self.details = details or {}
+        super().__init__(self.message)
 
 
 class NotFoundError(AppException):

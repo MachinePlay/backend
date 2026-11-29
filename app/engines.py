@@ -184,11 +184,11 @@ WEEK = timedelta(days=7)
 
 
 class _RatedGame(BaseModel):
-    white_version_id: UUID | None = None
-    black_version_id: UUID | None = None
+    white_version_id: UUID
+    black_version_id: UUID
     white_rating: RatingChange | None = None
     black_rating: RatingChange | None = None
-    tc: str | None = None
+    tc: str
 
 
 async def _week_deltas(
@@ -213,7 +213,7 @@ async def _week_deltas(
     wanted = set(version_ids)
     out: dict[UUID, dict[RatingCategory, float]] = defaultdict(dict)
     for g in rows:
-        cat = ratings.category(g.tc or settings.tc)
+        cat = ratings.category(g.tc)
         for vid, change in (
             (g.white_version_id, g.white_rating),
             (g.black_version_id, g.black_rating),

@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
 from app import glicko2, streaming
-from app.config import settings
 from app.exceptions import ForbiddenError
 from app.models import (
     EngineVersion,
@@ -62,10 +61,10 @@ class _Unrated(BaseModel):
     """The few fields rating needs; full game docs run to ~100KB."""
 
     id: UUID = Field(alias="_id")
-    white_version_id: UUID | None = None
-    black_version_id: UUID | None = None
+    white_version_id: UUID
+    black_version_id: UUID
     result: str
-    tc: str | None = None
+    tc: str
 
 
 _lock = asyncio.Lock()
@@ -113,10 +112,7 @@ async def _rate_unrated() -> int:
         return 0
 
     version_ids = {
-        vid
-        for row in rows
-        for vid in (row.white_version_id, row.black_version_id)
-        if vid is not None
+        vid for row in rows for vid in (row.white_version_id, row.black_version_id)
     }
     versions = {
         v.id: v
@@ -127,11 +123,11 @@ async def _rate_unrated() -> int:
     game_ops: list[UpdateOne] = []
     for row in rows:
         update: dict[str, Any] = {"rated_at": now}
-        white = versions.get(row.white_version_id) if row.white_version_id else None
-        black = versions.get(row.black_version_id) if row.black_version_id else None
+        white = versions.get(row.white_version_id)
+        black = versions.get(row.black_version_id)
         # A deleted version leaves the game marked rated with no change.
         if white is not None and black is not None and white.id != black.id:
-            cat = category(row.tc or settings.tc)
+            cat = category(row.tc)
             w_before = white.ratings.get(cat, Rating.initial())
             b_before = black.ratings.get(cat, Rating.initial())
             score = SCORES[row.result]

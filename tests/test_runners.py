@@ -10,6 +10,7 @@ from app.auth import mint_token
 from app.main import app
 from app.models import Engine, Game, Runner, User
 from app.schemas import RunnerUpdateRequest
+from tests import factories
 
 _HW = HardwareInfo(
     cpu_model="Test CPU",
@@ -247,15 +248,7 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
 
 async def _playing_game(owner: User) -> Game:
     engine = await Engine(name="e", owner=owner, owner_login=owner.login).insert()
-    return await Game(
-        white=engine,
-        black=engine,
-        white_name="e",
-        black_name="e",
-        white_version="v1",
-        black_version="v1",
-        status=ws_schemas.GameStatus.PLAYING,
-    ).insert()
+    return await factories.game(engine, status=ws_schemas.GameStatus.PLAYING).insert()
 
 
 async def test_runner_ws_ignores_events_for_foreign_games() -> None:
@@ -324,16 +317,7 @@ async def test_runner_detail_lists_playing_and_finished_games() -> None:
     engine = await Engine(name="e", owner=owner, owner_login="rio").insert()
 
     def game(status: ws_schemas.GameStatus) -> Game:
-        return Game(
-            white=engine,
-            black=engine,
-            white_name="e",
-            black_name="e",
-            white_version="v1",
-            black_version="v1",
-            runner_id=doc.id,
-            status=status,
-        )
+        return factories.game(engine, runner_id=doc.id, status=status)
 
     await game(ws_schemas.GameStatus.PLAYING).insert()
     await game(ws_schemas.GameStatus.ENDED).insert()

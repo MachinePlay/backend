@@ -6,21 +6,13 @@ from machineplay.schemas import GameStatus
 
 from app.models import Engine, Game, User
 from app.streaming import persist_event
+from tests import factories
 
 
 async def _make_game() -> Game:
     user = await User(github_id=1, login="p").insert()
     engine = await Engine(name="e", owner=user, owner_login="p").insert()
-    g = Game(
-        white=engine,
-        black=engine,
-        white_name="white",
-        black_name="black",
-        white_version="v1",
-        black_version="v1",
-    )
-    await g.insert()
-    return g
+    return await factories.game(engine).insert()
 
 
 async def test_move_event_pushes_san_atomically() -> None:

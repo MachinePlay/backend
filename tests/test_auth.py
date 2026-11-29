@@ -13,13 +13,13 @@ from app.main import app
 from app.models import (
     ApiToken,
     Engine,
-    Game,
     Runner,
     Tournament,
     TournamentFormat,
     User,
     utcnow,
 )
+from tests import factories
 
 
 def _client() -> AsyncClient:
@@ -148,14 +148,7 @@ async def test_user_from_token_throttles_last_used_writes() -> None:
 async def test_user_profile() -> None:
     user = await User(github_id=9, login="profiled").insert()
     engine = await Engine(name="bot", owner=user, owner_login=user.login).insert()
-    await Game(
-        white=engine,
-        black=engine,
-        white_name="bot",
-        black_name="bot",
-        white_version="v1",
-        black_version="v1",
-    ).insert()
+    await factories.game(engine).insert()
 
     async with _client() as client:
         missing = await client.get("/user/nobody")
@@ -171,14 +164,7 @@ async def test_user_profile() -> None:
 async def test_engine_by_name() -> None:
     user = await User(github_id=10, login="owner").insert()
     engine = await Engine(name="my-bot", owner=user, owner_login=user.login).insert()
-    await Game(
-        white=engine,
-        black=engine,
-        white_name="my-bot",
-        black_name="my-bot",
-        white_version="v1",
-        black_version="v1",
-    ).insert()
+    await factories.game(engine).insert()
 
     async with _client() as client:
         resp = await client.get("/user/OWNER/MY-BOT")  # case-insensitive

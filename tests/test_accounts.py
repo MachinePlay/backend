@@ -23,6 +23,7 @@ from app.models import (
     User,
 )
 from app.schemas import TournamentCreateRequest, TournamentEntry
+from tests import factories
 
 
 def _session_cookie(user: User) -> str:
@@ -224,15 +225,7 @@ async def test_delete_account_ends_a_standalone_game_of_its_engines(
     bob = await User(github_id=2, login="bob").insert()
     sf = await _engine(alice, "sf")
     bobs = await _engine(bob, "bot")
-    game = await Game(
-        white=sf,
-        black=bobs,
-        white_name="sf",
-        black_name="bot",
-        white_version="v1",
-        black_version="v1",
-        status=GameStatus.PENDING,
-    ).insert()
+    game = await factories.game(sf, bobs, status=GameStatus.PENDING).insert()
 
     assert await _delete_account(alice) == 204
 

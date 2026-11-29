@@ -142,10 +142,10 @@ class Game(UUIDDocument):
     # Display string plus the EngineVersion id, which pins the exact image.
     white_version: str
     black_version: str
-    white_version_id: UUID | None = None
-    black_version_id: UUID | None = None
+    white_version_id: UUID
+    black_version_id: UUID
     runner_id: UUID | None = None
-    tc: str | None = None
+    tc: str
     # `tournament_seq` is the game's index in the pairing order (interleaved by
     # round). Pairings are inserted in one batch, so `created_at` can't order them.
     tournament_id: UUID | None = None

@@ -15,7 +15,6 @@ from uuid import UUID
 from machineplay.schemas import GameEndEvent, GameStatus, StopGame
 
 from app import books, games, ratings, runners, streaming
-from app.config import settings
 from app.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -102,7 +101,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
     name = payload.name.strip()
     if not name:
         raise ConflictError("tournament name is required")
-    if not games.TC_RE.fullmatch(payload.tc or settings.tc):
+    if not games.TC_RE.fullmatch(payload.tc):
         raise ConflictError("invalid time control (expected 'base+inc')")
     if payload.games_per_pairing < 1:
         raise ConflictError("games_per_pairing must be at least 1")
@@ -118,7 +117,6 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
             raise ConflictError("a gauntlet needs a head chosen among the participants")
 
     runner = runners.get_online(payload.runner_id)
-    tc = payload.tc or settings.tc
     book = await books.resolve(payload.book)
     book_seed = random.randrange(2**31)
     lines = books.order(book, book_seed) if book is not None else []
@@ -167,7 +165,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
         creator_id=user.id,
         created_by=user.login,
         runner_id=runner.runner_id,
-        tc=tc,
+        tc=payload.tc,
         format=payload.format,
         rated=payload.rated,
         games_per_pairing=payload.games_per_pairing,
@@ -188,7 +186,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
                 engines_ordered[pairing.black],
                 versions_ordered[pairing.white],
                 versions_ordered[pairing.black],
-                tc=tc,
+                tc=payload.tc,
                 runner_id=runner.runner_id,
                 tournament_id=tour.id,
                 tournament_seq=seq,
@@ -379,8 +377,8 @@ class OutcomeCount(NamedTuple):
     """How many of a tournament's games share one (status, pairing, result)."""
 
     status: str
-    white_version_id: UUID | None
-    black_version_id: UUID | None
+    white_version_id: UUID
+    black_version_id: UUID
     result: str | None
     # Not `count`, which NamedTuple inherits from tuple.
     game_count: int
@@ -419,8 +417,8 @@ async def _outcome_counts(tournament_id: UUID) -> list[OutcomeCount]:
     return [
         OutcomeCount(
             status=row["_id"]["status"],
-            white_version_id=row["_id"].get("white"),
-            black_version_id=row["_id"].get("black"),
+            white_version_id=row["_id"]["white"],
+            black_version_id=row["_id"]["black"],
             result=row["_id"].get("result"),
             game_count=row["count"],
             white_delta=row["white_delta"],

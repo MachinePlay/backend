@@ -1,6 +1,7 @@
 import json
 from base64 import b64encode
 from datetime import timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
@@ -11,6 +12,7 @@ from app.auth import mint_token
 from app.config import settings
 from app.main import app
 from app.models import Engine, EngineVersion, Game, RatingChange, User, utcnow
+from tests import factories
 
 
 def _session_cookie(user: User) -> str:
@@ -39,24 +41,8 @@ async def _engine_with_version(
     return engine
 
 
-def _game(
-    white: Engine,
-    black: Engine,
-    status: GameStatus,
-    white_version_id: UUID | None = None,
-    black_version_id: UUID | None = None,
-) -> Game:
-    return Game(
-        white=white,
-        black=black,
-        white_name=white.name,
-        black_name=black.name,
-        white_version="v1",
-        black_version="v1",
-        white_version_id=white_version_id,
-        black_version_id=black_version_id,
-        status=status,
-    )
+def _game(white: Engine, black: Engine, status: GameStatus, **fields: Any) -> Game:
+    return factories.game(white, black, status=status, **fields)
 
 
 async def _only_version(engine: Engine) -> EngineVersion:

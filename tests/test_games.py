@@ -17,6 +17,7 @@ from app.models import (
     User,
     utcnow,
 )
+from tests import factories
 
 
 async def _setup() -> tuple[dict[str, str], User, Engine, EngineVersion]:
@@ -326,13 +327,8 @@ async def test_game_list_names_the_tournament_and_carries_the_latest_score() -> 
         format=TournamentFormat.ROUND_ROBIN,
         games_per_pairing=1,
     ).insert()
-    await Game(
-        white=engine,
-        black=engine,
-        white_name="bot",
-        black_name="bot",
-        white_version="v1",
-        black_version="v1",
+    await factories.game(
+        engine,
         tournament_id=tour.id,
         status=ws_schemas.GameStatus.PLAYING,
         moves=["e4", "e5", "Nf3"],
@@ -354,16 +350,7 @@ async def test_game_list_keeps_playing_games_behind_a_pending_backlog() -> None:
     _, _, engine, _ = await _setup()
 
     def game(status: ws_schemas.GameStatus, **kw: object) -> Game:
-        return Game(
-            white=engine,
-            black=engine,
-            white_name="bot",
-            black_name="bot",
-            white_version="v1",
-            black_version="v1",
-            status=status,
-            **kw,
-        )
+        return factories.game(engine, status=status, **kw)
 
     playing = await game(ws_schemas.GameStatus.PLAYING).insert()
     await game(ws_schemas.GameStatus.ENDED, ended_at=utcnow()).insert()

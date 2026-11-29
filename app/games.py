@@ -10,7 +10,6 @@ from beanie.operators import In
 from machineplay import schemas
 
 from app import books, ratings, runners, streaming
-from app.config import settings
 from app.exceptions import ConflictError, NotFoundError, RunnerBusyError
 from app.models import Engine, EngineVersion, Game, Runner, Tournament, User
 from app.runners import RunnerConnection
@@ -172,7 +171,7 @@ def _start_command(
             repository=black_version.image_repository,
             digest=black_version.image_digest,
         ),
-        tc=doc.tc or settings.tc,
+        tc=doc.tc,
         opening=list(doc.opening_moves),
     )
 
@@ -244,7 +243,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
         black,
         white_version,
         black_version,
-        tc=payload.tc or settings.tc,
+        tc=payload.tc,
         runner_id=runner.runner_id,
         book=book.slug if book is not None else None,
         opening_moves=opening,
@@ -308,9 +307,9 @@ async def game_detail(game_id: UUID) -> GameDetailOut:
     if doc.runner_id is not None:
         runner = await Runner.get(doc.runner_id)
         detail.runner_name = runner.name if runner is not None else None
-    cat = ratings.category(doc.tc or settings.tc)
+    cat = ratings.category(doc.tc)
     for side, vid in (("white", doc.white_version_id), ("black", doc.black_version_id)):
-        version = await EngineVersion.get(vid) if vid is not None else None
+        version = await EngineVersion.get(vid)
         if version is not None:
             setattr(detail, f"{side}_current", version.ratings.get(cat))
     return detail

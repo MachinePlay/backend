@@ -12,6 +12,7 @@ from machineplay.schemas import (
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import books
+from app.config import settings
 from app.models import (
     Rating,
     RatingCategory,
@@ -28,8 +29,8 @@ class StartGameRequest(BaseModel):
     # Specific uploaded versions to play; defaults to each engine's latest.
     white_version_id: UUID | None = None
     black_version_id: UUID | None = None
-    # "base+inc" in seconds (e.g. "30+0.3"); defaults to the server setting.
-    tc: str | None = None
+    # "base+inc" in seconds (e.g. "30+0.3").
+    tc: str = Field(default_factory=lambda: settings.tc)
     # Book slug; "none" plays from the initial position.
     book: str = books.DEFAULT_SLUG
 
@@ -218,8 +219,8 @@ class GameOut(BaseModel):
     black_name: str
     white_version: str
     black_version: str
-    white_version_id: UUID | None = None
-    black_version_id: UUID | None = None
+    white_version_id: UUID
+    black_version_id: UUID
     status: GameStatus
     result: str | None
     reason: str | None = None
@@ -228,7 +229,7 @@ class GameOut(BaseModel):
     pgn: str | None
     white_clock: float
     black_clock: float
-    tc: str | None = None
+    tc: str
     runner_id: UUID | None = None
     tournament_id: UUID | None = None
     tournament_name: str | None = None
@@ -288,7 +289,7 @@ class TournamentCreateRequest(BaseModel):
     games_per_pairing: int = 2
     # Must be online.
     runner_id: UUID
-    tc: str | None = None
+    tc: str = Field(default_factory=lambda: settings.tc)
     # Book slug; "none" plays from the initial position.
     book: str = books.DEFAULT_SLUG
 
@@ -360,8 +361,8 @@ class TournamentGameRow(BaseModel):
     black_name: str
     white_version: str
     black_version: str
-    white_version_id: UUID | None = None
-    black_version_id: UUID | None = None
+    white_version_id: UUID
+    black_version_id: UUID
     status: GameStatus
     result: str | None
     reason: str | None = None

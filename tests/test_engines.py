@@ -207,7 +207,7 @@ async def test_delete_engine_owner(manifest_deletes: list[tuple[str, str]]) -> N
     async with _client(as_user=alice) as client:
         resp = await client.delete("/user/alice/sf")
 
-    assert resp.status_code == 200
+    assert resp.status_code == 204
     assert await Engine.get(engine.id) is None
     assert await EngineVersion.find({"engine.$id": engine.id}).count() == 0
     assert await Game.get(game.id) is not None
@@ -227,7 +227,7 @@ async def test_delete_engine_requires_owner_or_admin(
     async with _client(as_user=bob) as client:
         assert (await client.delete("/user/alice/sf")).status_code == 403
     async with _client(as_user=admin) as client:
-        assert (await client.delete("/user/alice/sf")).status_code == 200
+        assert (await client.delete("/user/alice/sf")).status_code == 204
     assert await Engine.find_all().count() == 0
 
 
@@ -273,7 +273,7 @@ async def test_delete_engine_keeps_manifests_other_versions_still_reference(
     async with _client(as_user=alice) as client:
         resp = await client.delete("/user/alice/sf")
 
-    assert resp.status_code == 200
+    assert resp.status_code == 204
     assert manifest_deletes == [("alice/sf", "sha256:unique")]
 
 
@@ -375,7 +375,7 @@ async def test_delete_version_owner(manifest_deletes: list[tuple[str, str]]) -> 
     async with _client(as_user=alice) as client:
         resp = await client.delete(f"/user/alice/sf/version/{old.id}")
 
-    assert resp.status_code == 200
+    assert resp.status_code == 204
     assert await EngineVersion.get(old.id) is None
     assert await EngineVersion.get(new.id) is not None
     assert await Engine.get(engine.id) is not None
@@ -400,7 +400,7 @@ async def test_delete_version_requires_owner_or_admin(
         assert (await client.delete(path)).status_code == 403
     assert manifest_deletes == []
     async with _client(as_user=admin) as client:
-        assert (await client.delete(path)).status_code == 200
+        assert (await client.delete(path)).status_code == 204
     assert await EngineVersion.get(version.id) is None
 
 
@@ -427,7 +427,7 @@ async def test_delete_version_blocked_while_its_own_games_are_active(
 
     assert blocked.status_code == 409
     assert await EngineVersion.get(entered.id) is not None
-    assert allowed.status_code == 200
+    assert allowed.status_code == 204
     assert manifest_deletes == [("alice/sf", "sha256:bbb")]
 
 
@@ -446,7 +446,7 @@ async def test_delete_version_keeps_manifest_another_version_still_references(
     async with _client(as_user=alice) as client:
         resp = await client.delete(f"/user/alice/sf/version/{duplicate.id}")
 
-    assert resp.status_code == 200
+    assert resp.status_code == 204
     assert manifest_deletes == []
 
 
@@ -462,7 +462,7 @@ async def test_delete_last_version_leaves_an_empty_engine(
     async with _client(as_user=alice) as client:
         assert (
             await client.delete(f"/user/alice/sf/version/{version.id}")
-        ).status_code == 200
+        ).status_code == 204
         listed = await client.get("/engine")
         detail = await client.get("/user/alice/sf")
 

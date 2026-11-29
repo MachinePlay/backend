@@ -102,7 +102,7 @@ async def test_delete_account_only_deletes_the_caller(
     await _engine(alice, "sf")
     await _engine(bob, "bot")
 
-    assert await _delete_account(bob) == 200
+    assert await _delete_account(bob) == 204
 
     assert await User.get(bob.id) is None
     assert await User.get(alice.id) is not None
@@ -120,7 +120,7 @@ async def test_delete_account_removes_engines_versions_tokens_and_runners(
         id=uuid4(), owner=alice, owner_login="alice", name="box"
     ).insert()
 
-    assert await _delete_account(alice) == 200
+    assert await _delete_account(alice) == 204
 
     assert await User.get(alice.id) is None
     assert await Engine.find_all().count() == 0
@@ -161,7 +161,7 @@ async def test_delete_account_keeps_played_history(
             ),
         )
 
-        assert await _delete_account(alice) == 200
+        assert await _delete_account(alice) == 204
     finally:
         _cleanup(conn)
 
@@ -194,7 +194,7 @@ async def test_delete_account_ends_its_running_tournament_and_games(
         # One pairing is playing, the rest are still pending.
         assert conn.active_games == 1
 
-        assert await _delete_account(alice) == 200
+        assert await _delete_account(alice) == 204
 
         stored = await Tournament.get(tour.id)
         assert stored is not None
@@ -234,7 +234,7 @@ async def test_delete_account_ends_a_standalone_game_of_its_engines(
         status=GameStatus.PENDING,
     ).insert()
 
-    assert await _delete_account(alice) == 200
+    assert await _delete_account(alice) == 204
 
     stored = await Game.get(game.id)
     assert stored is not None
@@ -256,7 +256,7 @@ async def test_delete_account_stops_someone_elses_tournament_on_its_runner(
     try:
         tour = await _tournament(bob, conn, a, b)
 
-        assert await _delete_account(alice) == 200
+        assert await _delete_account(alice) == 204
 
         stored = await Tournament.get(tour.id)
         assert stored is not None
@@ -290,7 +290,7 @@ async def test_delete_account_leaves_other_accounts_untouched(
         id=uuid4(), owner=bob, owner_login="bob", name="bobbox"
     ).insert()
 
-    assert await _delete_account(alice) == 200
+    assert await _delete_account(alice) == 204
 
     assert await User.get(bob.id) is not None
     assert await Engine.find({"owner.$id": bob.id}).count() == 1

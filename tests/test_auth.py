@@ -111,7 +111,7 @@ async def test_token_list_and_revoke() -> None:
         assert denied.status_code == 404
 
         revoked = await client.delete(f"/me/tokens/{tokens[0]['id']}", headers=headers)
-        assert revoked.status_code == 200
+        assert revoked.status_code == 204
         # The revoked token no longer authenticates.
         assert (await client.get("/me", headers=headers)).status_code == 401
 

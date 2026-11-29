@@ -128,7 +128,6 @@ async def app_error_handler(request: Request, exc: AppException) -> JSONResponse
     return JSONResponse(
         status_code=exc.status_code,
         content={
-            "success": False,
             "error": {
                 "code": exc.code,
                 "message": exc.message,

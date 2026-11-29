@@ -93,10 +93,9 @@ async def register(request: Request, payload: RegisterRequest) -> User:
     return await auth.register(request.session, payload.login)
 
 
-@auth_router.post("/auth/logout")
-async def logout(request: Request) -> dict[str, bool]:
+@auth_router.post("/auth/logout", status_code=204)
+async def logout(request: Request) -> None:
     request.session.clear()
-    return {"success": True}
 
 
 @auth_router.get("/me", response_model=UserOut)
@@ -104,13 +103,12 @@ async def me(user: auth.CurrentUser) -> User:
     return user
 
 
-@auth_router.delete("/me")
-async def delete_account(request: Request, user: auth.CurrentUser) -> dict[str, bool]:
+@auth_router.delete("/me", status_code=204)
+async def delete_account(request: Request, user: auth.CurrentUser) -> None:
     """Delete the logged-in account: engines, versions and images go, live games
     and tournaments are ended, played history stays."""
     await accounts.delete_account(user)
     request.session.clear()
-    return {"success": True}
 
 
 @auth_router.post("/me/tokens", response_model=TokenOut)
@@ -125,10 +123,9 @@ async def list_tokens(user: auth.CurrentUser) -> list[ApiToken]:
     return await auth.list_tokens(user)
 
 
-@auth_router.delete("/me/tokens/{token_id}")
-async def revoke_token(token_id: UUID, user: auth.CurrentUser) -> dict[str, bool]:
+@auth_router.delete("/me/tokens/{token_id}", status_code=204)
+async def revoke_token(token_id: UUID, user: auth.CurrentUser) -> None:
     await auth.revoke_token(user, token_id)
-    return {"success": True}
 
 
 @auth_router.get("/registry/token", response_model=RegistryTokenOut)
@@ -175,14 +172,11 @@ async def update_engine(
     return await engines.detail(await engines.edit_engine(user, engine, payload))
 
 
-@engines_router.delete("/user/{login}/{engine_name}")
-async def delete_engine(
-    login: str, engine_name: str, user: auth.CurrentUser
-) -> dict[str, bool]:
+@engines_router.delete("/user/{login}/{engine_name}", status_code=204)
+async def delete_engine(login: str, engine_name: str, user: auth.CurrentUser) -> None:
     """Delete an engine, its versions, and its registry images (owner/admin)."""
     owner = await users.by_login(login)
     await engines.delete_engine(user, await engines.by_name(owner, engine_name))
-    return {"success": True}
 
 
 @engines_router.patch(
@@ -202,19 +196,20 @@ async def update_engine_version(
     return await engines.detail(engine)
 
 
-@engines_router.delete("/user/{login}/{engine_name}/version/{version_id}")
+@engines_router.delete(
+    "/user/{login}/{engine_name}/version/{version_id}", status_code=204
+)
 async def delete_engine_version(
     login: str,
     engine_name: str,
     version_id: UUID,
     user: auth.CurrentUser,
-) -> dict[str, bool]:
+) -> None:
     """Delete one uploaded version and its registry image (owner/admin).
     Refused while that version has a game pending or playing."""
     owner = await users.by_login(login)
     engine = await engines.by_name(owner, engine_name)
     await engines.delete_version(user, engine, version_id)
-    return {"success": True}
 
 
 profiles_router = APIRouter(tags=["Profiles"])
@@ -262,11 +257,10 @@ async def start_game(
     return await games.start_game(user, payload)
 
 
-@games_router.post("/game/{game_id}/cancel")
-async def cancel_game(game_id: UUID, user: auth.CurrentUser) -> dict[str, bool]:
+@games_router.post("/game/{game_id}/cancel", status_code=204)
+async def cancel_game(game_id: UUID, user: auth.CurrentUser) -> None:
     """Stop a running game: aborts it and kills its engine containers."""
     await games.cancel_game(user, game_id)
-    return {"success": True}
 
 
 @games_router.get("/game", response_model=list[GameOut])
@@ -319,13 +313,10 @@ async def get_tournament_games(
     return await tournaments.tournament_games(tournament_id, status, limit, offset)
 
 
-@tournaments_router.post("/tournament/{tournament_id}/cancel")
-async def cancel_tournament(
-    tournament_id: UUID, user: auth.CurrentUser
-) -> dict[str, bool]:
+@tournaments_router.post("/tournament/{tournament_id}/cancel", status_code=204)
+async def cancel_tournament(tournament_id: UUID, user: auth.CurrentUser) -> None:
     """Stop a running tournament (creator or admin only)."""
     await tournaments.cancel_tournament(user, tournament_id)
-    return {"success": True}
 
 
 books_router = APIRouter(tags=["Opening books"])

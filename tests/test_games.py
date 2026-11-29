@@ -223,7 +223,7 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
             conn.scheduled_commands.get_nowait()  # drop the StartGame
 
             resp = await client.post(f"/game/{game_id}/cancel", headers=headers)
-            assert resp.status_code == 200
+            assert resp.status_code == 204
 
             doc = await Game.get(game_id)
             assert doc is not None

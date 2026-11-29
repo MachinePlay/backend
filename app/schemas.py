@@ -217,8 +217,8 @@ class GameOut(BaseModel):
     black_id: UUID
     white_name: str
     black_name: str
-    white_version: str
-    black_version: str
+    white_version_name: str
+    black_version_name: str
     white_version_id: UUID
     black_version_id: UUID
     status: GameStatus
@@ -311,7 +311,7 @@ class TournamentParticipantOut(BaseModel):
     engine_id: UUID
     engine_name: str
     version_id: UUID
-    version: str
+    version_name: str
 
 
 class StandingRow(BaseModel):
@@ -320,7 +320,7 @@ class StandingRow(BaseModel):
     engine_id: UUID
     engine_name: str
     version_id: UUID
-    version: str
+    version_name: str
     played: int
     wins: int
     draws: int
@@ -359,8 +359,8 @@ class TournamentGameRow(BaseModel):
     id: UUID
     white_name: str
     black_name: str
-    white_version: str
-    black_version: str
+    white_version_name: str
+    black_version_name: str
     white_version_id: UUID
     black_version_id: UUID
     status: GameStatus

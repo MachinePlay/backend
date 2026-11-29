@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import chess
 import pytest
+from bson import DBRef
 from machineplay.schemas import GameEndEvent, GameStatus
 
 from app import books, engines, runners, streaming, tournaments
@@ -17,6 +18,8 @@ from app.models import (
     TournamentFormat,
     TournamentStatus,
     User,
+    ref_field,
+    ref_id,
     utcnow,
 )
 from app.schemas import TournamentCreateRequest, TournamentEntry
@@ -122,19 +125,22 @@ async def test_create_round_robin_dispatches_up_to_capacity() -> None:
             ),
         )
         # 3 pairs * 2 games each.
-        total = await Game.find(Game.tournament_id == tour.id).count()
+        total = await Game.find(ref_field(Game.tournament) == tour.id).count()
         assert total == 6
         # Runner capacity is 2, so exactly two are dispatched; the rest wait.
         playing = await Game.find(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         ).count()
         assert playing == 2
         assert conn.active_games == 2
         # Every game pinned this tournament's runner and tc.
-        one = await Game.find_one(Game.tournament_id == tour.id)
+        one = await Game.find_one(ref_field(Game.tournament) == tour.id)
         assert one is not None
         assert one.runner_id == conn.runner_id
         assert one.tc == "10+0.1"
+        raw = await Tournament.get_pymongo_collection().find_one({"_id": tour.id})
+        assert raw is not None
+        assert raw["participants"][0]["engine"] == DBRef("Engine", engines[0].id)
     finally:
         _cleanup(conn)
 
@@ -195,9 +201,10 @@ async def test_gauntlet_head_stored_by_version() -> None:
             ),
         )
         head = tour.participants[1]
-        assert tour.gauntlet_head_version_id == head.version_id
+        assert tour.gauntlet_head is not None
+        assert ref_id(tour.gauntlet_head) == head.version_id
         # Gauntlet: head vs the other two, one game each.
-        assert await Game.find(Game.tournament_id == tour.id).count() == 2
+        assert await Game.find(ref_field(Game.tournament) == tour.id).count() == 2
     finally:
         _cleanup(conn)
 
@@ -205,7 +212,7 @@ async def test_gauntlet_head_stored_by_version() -> None:
 async def test_same_engine_two_versions_are_distinct_participants() -> None:
     user = await User(github_id=12, login="lily").insert()
     e1 = await _engine(user, "a")  # version "v1"
-    v1 = await EngineVersion.find_one({"engine.$id": e1.id})
+    v1 = await EngineVersion.find_one(ref_field(EngineVersion.engine) == e1.id)
     assert v1 is not None
     v2 = await EngineVersion(
         engine=e1,
@@ -233,7 +240,7 @@ async def test_same_engine_two_versions_are_distinct_participants() -> None:
         # Distinct standings rows keyed by version, same engine name.
         detail = await tournaments.tournament_detail(tour.id)
         assert len(detail.standings) == 2
-        assert {s.version for s in detail.standings} == {"v1", "v2"}
+        assert {s.version_name for s in detail.standings} == {"v1", "v2"}
         assert {s.engine_name for s in detail.standings} == {"a"}
     finally:
         _cleanup(conn)
@@ -242,7 +249,7 @@ async def test_same_engine_two_versions_are_distinct_participants() -> None:
 async def test_rejects_exact_duplicate_participant() -> None:
     user = await User(github_id=13, login="mona").insert()
     e1 = await _engine(user, "a")
-    v1 = await EngineVersion.find_one({"engine.$id": e1.id})
+    v1 = await EngineVersion.find_one(ref_field(EngineVersion.engine) == e1.id)
     assert v1 is not None
     conn = await _online_runner(user, max_games=2)
     try:
@@ -267,7 +274,7 @@ async def test_create_snapshots_chosen_version() -> None:
     user = await User(github_id=10, login="jade").insert()
     e1 = await _engine(user, "a")  # created with version "v1"
     e2 = await _engine(user, "b")
-    v1 = await EngineVersion.find_one({"engine.$id": e1.id})
+    v1 = await EngineVersion.find_one(ref_field(EngineVersion.engine) == e1.id)
     assert v1 is not None
     # A newer version exists, but we deliberately enter the older v1.
     await EngineVersion(
@@ -293,9 +300,9 @@ async def test_create_snapshots_chosen_version() -> None:
         )
         part = next(p for p in tour.participants if p.engine_id == e1.id)
         assert part.version_id == v1.id
-        assert part.version == "v1"
+        assert part.version_name == "v1"
         # The game pins the chosen v1, not the latest v2.
-        g = await Game.find_one(Game.tournament_id == tour.id)
+        g = await Game.find_one(ref_field(Game.tournament) == tour.id)
         assert g is not None
         vid = g.white_version_id if g.white_id == e1.id else g.black_version_id
         assert vid == v1.id
@@ -322,7 +329,7 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
         # Capacity 1: one game playing, one pending.
         assert conn.active_games == 1
         first = await Game.find_one(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert first is not None
 
@@ -332,17 +339,17 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
         )
         assert conn.active_games == 1
         playing = await Game.find(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         ).count()
         assert playing == 1
         pending = await Game.find(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PENDING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PENDING
         ).count()
         assert pending == 0
 
         # Finishing the last game completes the tournament.
         second = await Game.find_one(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert second is not None
         await streaming.finish_game(
@@ -374,7 +381,7 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
             ),
         )
         playing = await Game.find_one(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert playing is not None
 
@@ -427,7 +434,7 @@ async def test_standings_score_and_order() -> None:
         )
         # Both games dispatched (capacity 2). game0: e1 white; game1: e2 white.
         games_docs = (
-            await Game.find(Game.tournament_id == tour.id)
+            await Game.find(ref_field(Game.tournament) == tour.id)
             .sort("+tournament_seq")
             .to_list()
         )
@@ -479,7 +486,7 @@ async def test_cancel_aborts_live_and_pending_games() -> None:
         assert refreshed.status == TournamentStatus.ABORTED
         # No game is left running or pending.
         alive = await Game.find(
-            Game.tournament_id == tour.id,
+            ref_field(Game.tournament) == tour.id,
             {"status": {"$in": [GameStatus.PLAYING, GameStatus.PENDING]}},
         ).count()
         assert alive == 0
@@ -540,12 +547,12 @@ async def test_deleting_an_entered_version_keeps_tournament_history(
                 runner_id=conn.runner_id,
             ),
         )
-        for doc in await Game.find(Game.tournament_id == tour.id).to_list():
+        for doc in await Game.find(ref_field(Game.tournament) == tour.id).to_list():
             doc.status = GameStatus.ENDED
             doc.result = "1-0"
             await doc.save()
 
-        played = await EngineVersion.find_one({"engine.$id": a.id})
+        played = await EngineVersion.find_one(ref_field(EngineVersion.engine) == a.id)
         # Re-read the engine the way a request does: an owner Link, not the
         # in-memory User the helper inserted it with.
         owned = await Engine.get(a.id)
@@ -556,7 +563,7 @@ async def test_deleting_an_entered_version_keeps_tournament_history(
     finally:
         _cleanup(conn)
 
-    assert [(p.engine_name, p.version) for p in detail.participants] == [
+    assert [(p.engine_name, p.version_name) for p in detail.participants] == [
         ("a", "v1"),
         ("b", "v1"),
     ]
@@ -598,7 +605,9 @@ async def test_rejects_more_games_than_the_tournament_cap() -> None:
             )
         assert "2000" in str(exc.value)
         # Nothing was inserted.
-        assert await Tournament.find(Tournament.creator_id == user.id).count() == 0
+        assert (
+            await Tournament.find(ref_field(Tournament.creator) == user.id).count() == 0
+        )
     finally:
         _cleanup(conn)
 
@@ -622,12 +631,12 @@ async def test_allows_a_long_head_to_head_match() -> None:
                 tc="10+0.1",
             ),
         )
-        assert await Game.find(Game.tournament_id == tour.id).count() == 500
+        assert await Game.find(ref_field(Game.tournament) == tour.id).count() == 500
         # The batch shares a created_at, so seq is what orders them: it must be
         # dense and gap-free or dispatch would skip pairings.
         seqs = [
             g.tournament_seq
-            for g in await Game.find(Game.tournament_id == tour.id)
+            for g in await Game.find(ref_field(Game.tournament) == tour.id)
             .sort("+tournament_seq")
             .to_list()
         ]
@@ -695,7 +704,7 @@ async def test_games_page_is_ordered_filtered_and_bounded() -> None:
         ids = [g.id for g in first.games] + [g.id for g in second.games]
         assert len(set(ids)) == 6
         ordered = (
-            await Game.find(Game.tournament_id == tour.id)
+            await Game.find(ref_field(Game.tournament) == tour.id)
             .sort("+tournament_seq")
             .to_list()
         )
@@ -728,7 +737,7 @@ async def test_finished_pairings_list_newest_first() -> None:
             ),
         )
         scheduled = (
-            await Game.find(Game.tournament_id == tour.id)
+            await Game.find(ref_field(Game.tournament) == tour.id)
             .sort("+tournament_seq")
             .to_list()
         )
@@ -766,7 +775,7 @@ async def test_tournament_deals_paired_openings_by_default() -> None:
         )
         assert tour.book == books.DEFAULT_SLUG
         docs = (
-            await Game.find(Game.tournament_id == tour.id)
+            await Game.find(ref_field(Game.tournament) == tour.id)
             .sort("+tournament_seq")
             .to_list()
         )
@@ -799,7 +808,7 @@ async def test_tournament_without_a_book_starts_from_the_initial_position() -> N
             ),
         )
         assert tour.book is None
-        docs = await Game.find(Game.tournament_id == tour.id).to_list()
+        docs = await Game.find(ref_field(Game.tournament) == tour.id).to_list()
         assert all(d.opening_moves == [] and d.book is None for d in docs)
     finally:
         _cleanup(conn)

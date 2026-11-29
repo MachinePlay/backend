@@ -6,12 +6,21 @@ import random
 import re
 from uuid import UUID
 
-from beanie.operators import In
+from beanie.operators import In, Or
 from machineplay import schemas
 
 from app import books, ratings, runners, streaming
 from app.exceptions import ConflictError, NotFoundError, RunnerBusyError
-from app.models import Engine, EngineVersion, Game, Runner, Tournament, User
+from app.models import (
+    Engine,
+    EngineVersion,
+    Game,
+    Runner,
+    Tournament,
+    User,
+    ref_field,
+    ref_id,
+)
 from app.runners import RunnerConnection
 from app.schemas import (
     GameDetailOut,
@@ -63,12 +72,10 @@ async def recent_games(engine_ids: list[UUID], limit: int = 20) -> list[Game]:
         return []
     return (
         await Game.find(
-            {
-                "$or": [
-                    {"white.$id": {"$in": engine_ids}},
-                    {"black.$id": {"$in": engine_ids}},
-                ]
-            }
+            Or(
+                In(ref_field(Game.white), engine_ids),
+                In(ref_field(Game.black), engine_ids),
+            )
         )
         .sort("-created_at")
         .limit(limit)
@@ -78,7 +85,7 @@ async def recent_games(engine_ids: list[UUID], limit: int = 20) -> list[Game]:
 
 async def _latest_version(engine_id: UUID) -> EngineVersion | None:
     return (
-        await EngineVersion.find({"engine.$id": engine_id})
+        await EngineVersion.find(ref_field(EngineVersion.engine) == engine_id)
         .sort("-created_at")
         .first_or_none()
     )
@@ -91,7 +98,7 @@ async def _resolve_version(engine: Engine, version_id: UUID | None) -> EngineVer
             raise NotFoundError(f"engine {engine.name!r} has no uploaded image to play")
         return version
     version = await EngineVersion.get(version_id)
-    if version is None or version.engine.ref.id != engine.id:
+    if version is None or ref_id(version.engine) != engine.id:
         raise NotFoundError(f"engine {engine.name!r} has no such version")
     return version
 
@@ -103,7 +110,7 @@ def build_game(
     black_version: EngineVersion,
     tc: str,
     runner_id: UUID | None = None,
-    tournament_id: UUID | None = None,
+    tournament: Tournament | None = None,
     tournament_seq: int | None = None,
     rated: bool = False,
     book: str | None = None,
@@ -118,12 +125,12 @@ def build_game(
         black=black,
         white_name=white.name,
         black_name=black.name,
-        white_version=white_version.version,
-        black_version=black_version.version,
-        white_version_id=white_version.id,
-        black_version_id=black_version.id,
-        runner_id=runner_id,
-        tournament_id=tournament_id,
+        white_version=white_version,
+        black_version=black_version,
+        white_version_name=white_version.version,
+        black_version_name=black_version.version,
+        runner=Runner.link_from_id(runner_id) if runner_id is not None else None,
+        tournament=tournament,
         tournament_seq=tournament_seq,
         rated=rated,
         book=book,
@@ -320,14 +327,16 @@ async def runner_detail(runner_id: UUID) -> RunnerDetailOut:
     [row] = await runners.to_out([doc])
     playing = (
         await Game.find(
-            Game.runner_id == runner_id, Game.status == schemas.GameStatus.PLAYING
+            ref_field(Game.runner) == runner_id,
+            Game.status == schemas.GameStatus.PLAYING,
         )
         .sort("+created_at")
         .to_list()
     )
     recent = (
         await Game.find(
-            Game.runner_id == runner_id, Game.status == schemas.GameStatus.ENDED
+            ref_field(Game.runner) == runner_id,
+            Game.status == schemas.GameStatus.ENDED,
         )
         .sort("-ended_at")
         .limit(10)

@@ -21,6 +21,7 @@ from app.models import (
     TournamentFormat,
     TournamentStatus,
     User,
+    ref_field,
 )
 from app.schemas import TournamentCreateRequest, TournamentEntry
 from tests import factories
@@ -107,7 +108,7 @@ async def test_delete_account_only_deletes_the_caller(
 
     assert await User.get(bob.id) is None
     assert await User.get(alice.id) is not None
-    assert await Engine.find({"owner.$id": alice.id}).count() == 1
+    assert await Engine.find(ref_field(Engine.owner) == alice.id).count() == 1
 
 
 async def test_delete_account_removes_engines_versions_tokens_and_runners(
@@ -152,7 +153,7 @@ async def test_delete_account_keeps_played_history(
         tour = await _tournament(alice, conn, sf, lc0)
         # One of the dispatched games finished before the account was deleted.
         played = await Game.find_one(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert played is not None
         await streaming.finish_game(
@@ -172,7 +173,7 @@ async def test_delete_account_keeps_played_history(
     assert kept.status == GameStatus.ENDED
     assert (kept.result, kept.pgn) == ("1-0", "1. e4 1-0")
     assert {kept.white_name, kept.black_name} == {"sf", "lc0"}
-    assert kept.white_version == "v1"
+    assert kept.white_version_name == "v1"
 
     # So does the tournament, participant snapshots included — but the handle
     # is replaced, so a future "alice" doesn't inherit the credit.
@@ -180,7 +181,7 @@ async def test_delete_account_keeps_played_history(
     assert stored is not None
     assert stored.created_by == DELETED_LOGIN
     assert {p.engine_name for p in stored.participants} == {"sf", "lc0"}
-    assert {p.version for p in stored.participants} == {"v1"}
+    assert {p.version_name for p in stored.participants} == {"v1"}
 
 
 async def test_delete_account_ends_its_running_tournament_and_games(
@@ -202,7 +203,7 @@ async def test_delete_account_ends_its_running_tournament_and_games(
         assert stored.status == TournamentStatus.ABORTED
         assert stored.ended_at is not None
 
-        played = await Game.find(Game.tournament_id == tour.id).to_list()
+        played = await Game.find(ref_field(Game.tournament) == tour.id).to_list()
         assert len(played) == 2
         assert all(g.status == GameStatus.ABORTED for g in played)
         assert all(g.reason == REASON for g in played)
@@ -258,7 +259,7 @@ async def test_delete_account_stops_someone_elses_tournament_on_its_runner(
         assert stored.created_by == "bob"
         assert all(
             g.status == GameStatus.ABORTED
-            for g in await Game.find(Game.tournament_id == tour.id).to_list()
+            for g in await Game.find(ref_field(Game.tournament) == tour.id).to_list()
         )
     finally:
         _cleanup(conn)
@@ -267,7 +268,7 @@ async def test_delete_account_stops_someone_elses_tournament_on_its_runner(
     assert runners.find_online(conn.runner_id) is None
     # Bob keeps everything of his own.
     assert await User.get(bob.id) is not None
-    assert await Engine.find({"owner.$id": bob.id}).count() == 2
+    assert await Engine.find(ref_field(Engine.owner) == bob.id).count() == 2
 
 
 async def test_delete_account_leaves_other_accounts_untouched(
@@ -286,7 +287,7 @@ async def test_delete_account_leaves_other_accounts_untouched(
     assert await _delete_account(alice) == 204
 
     assert await User.get(bob.id) is not None
-    assert await Engine.find({"owner.$id": bob.id}).count() == 1
+    assert await Engine.find(ref_field(Engine.owner) == bob.id).count() == 1
     assert await EngineVersion.find_all().count() == 1
     assert await Runner.get(bob_runner.id) is not None
     assert manifest_deletes == [("alice/sf", "sha256:aaa")]

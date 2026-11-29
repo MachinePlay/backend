@@ -12,6 +12,7 @@ from collections import Counter
 from typing import NamedTuple
 from uuid import UUID
 
+from beanie.operators import In
 from machineplay.schemas import GameEndEvent, GameStatus, StopGame
 
 from app import books, games, ratings, runners, streaming
@@ -33,6 +34,8 @@ from app.models import (
     TournamentParticipant,
     TournamentStatus,
     User,
+    ref_field,
+    ref_id,
     utcnow,
 )
 from app.runners import RunnerConnection
@@ -140,10 +143,10 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
         versions_ordered.append(version)
         participants.append(
             TournamentParticipant(
-                engine_id=engine.id,
+                engine=engine,
                 engine_name=engine.name,
-                version_id=version.id,
-                version=version.version,
+                version=version,
+                version_name=version.version,
             )
         )
 
@@ -162,16 +165,14 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
 
     tour = Tournament(
         name=name,
-        creator_id=user.id,
+        creator=user,
         created_by=user.login,
-        runner_id=runner.runner_id,
+        runner=Runner.link_from_id(runner.runner_id),
         tc=payload.tc,
         format=payload.format,
         rated=payload.rated,
         games_per_pairing=payload.games_per_pairing,
-        gauntlet_head_version_id=(
-            participants[head].version_id if head is not None else None
-        ),
+        gauntlet_head=participants[head].version if head is not None else None,
         book=book.slug if book is not None else None,
         book_seed=book_seed,
         participants=participants,
@@ -188,7 +189,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
                 versions_ordered[pairing.black],
                 tc=payload.tc,
                 runner_id=runner.runner_id,
-                tournament_id=tour.id,
+                tournament=tour,
                 tournament_seq=seq,
                 rated=tour.rated,
                 book=tour.book,
@@ -236,7 +237,7 @@ async def _next_pending(tour: Tournament, limit: int) -> list[Game]:
     """Limited: thousands may be pending, and this runs on every game finish."""
     return (
         await Game.find(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PENDING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PENDING
         )
         .sort("+tournament_seq", "+created_at")
         .limit(limit)
@@ -275,7 +276,7 @@ async def _dispatch_runner(runner_id: UUID) -> None:
             return  # resumes on reconnect
         tours = (
             await Tournament.find(
-                Tournament.runner_id == runner_id,
+                ref_field(Tournament.runner) == runner_id,
                 Tournament.status == TournamentStatus.RUNNING,
             )
             .sort("+created_at")
@@ -289,7 +290,7 @@ async def _dispatch_runner(runner_id: UUID) -> None:
 
 async def _maybe_complete(tour: Tournament) -> None:
     remaining = await Game.find(
-        Game.tournament_id == tour.id,
+        ref_field(Game.tournament) == tour.id,
         {"status": {"$in": [GameStatus.PENDING, GameStatus.PLAYING]}},
     ).count()
     if remaining == 0:
@@ -318,12 +319,12 @@ async def _on_game_finished(game_id: UUID, event: GameEndEvent) -> None:
 
 async def _on_runner_connected(runner_id: UUID) -> None:
     tours = await Tournament.find(
-        Tournament.runner_id == runner_id,
+        ref_field(Tournament.runner) == runner_id,
         Tournament.status == TournamentStatus.RUNNING,
     ).to_list()
     for tour in tours:
         aborted = await Game.find(
-            Game.tournament_id == tour.id,
+            ref_field(Game.tournament) == tour.id,
             Game.status == GameStatus.ABORTED,
             {"reason": {"$in": list(RETRYABLE_REASONS)}},
         ).to_list()
@@ -336,7 +337,7 @@ async def cancel_tournament(user: User, tournament_id: UUID) -> None:
     tour = await get_tournament(tournament_id)
     if tour.status != TournamentStatus.RUNNING:
         raise ConflictError("tournament is not running")
-    if tour.creator_id != user.id and not user.is_admin:
+    if ref_id(tour.creator) != user.id and not user.is_admin:
         raise ForbiddenError("only the creator can cancel this tournament")
 
     await abort_tournament(tour, "tournament cancelled")
@@ -351,7 +352,7 @@ async def abort_tournament(tour: Tournament, reason: str) -> None:
     await tour.save()
 
     playing = await Game.find(
-        Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+        ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
     ).to_list()
     for doc in playing:
         conn = runners.find_by_game(doc.id)
@@ -360,7 +361,7 @@ async def abort_tournament(tour: Tournament, reason: str) -> None:
             await conn.scheduled_commands.put(StopGame(game_id=doc.id))
 
     pending = await Game.find(
-        Game.tournament_id == tour.id, Game.status == GameStatus.PENDING
+        ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PENDING
     ).to_list()
     for doc in pending:
         await _mark_aborted(doc, reason)
@@ -387,33 +388,42 @@ class OutcomeCount(NamedTuple):
 
 
 async def _outcome_counts(tournament_id: UUID) -> list[OutcomeCount]:
-    rows = await Game.aggregate(
-        [
-            {"$match": {"tournament_id": tournament_id}},
-            {
-                "$group": {
-                    "_id": {
-                        "status": "$status",
-                        "white": "$white_version_id",
-                        "black": "$black_version_id",
-                        "result": "$result",
-                    },
-                    "count": {"$sum": 1},
-                    # $subtract of a missing field is null, which $sum skips.
-                    "white_delta": {
-                        "$sum": {
-                            "$subtract": ["$white_rating.after", "$white_rating.before"]
-                        }
-                    },
-                    "black_delta": {
-                        "$sum": {
-                            "$subtract": ["$black_rating.after", "$black_rating.before"]
-                        }
-                    },
-                }
-            },
-        ]
-    ).to_list()
+    rows = (
+        await Game.find(ref_field(Game.tournament) == tournament_id)
+        .aggregate(
+            [
+                {
+                    "$group": {
+                        "_id": {
+                            "status": "$status",
+                            "white": "$white_version.$id",
+                            "black": "$black_version.$id",
+                            "result": "$result",
+                        },
+                        "count": {"$sum": 1},
+                        # $subtract of a missing field is null, which $sum skips.
+                        "white_delta": {
+                            "$sum": {
+                                "$subtract": [
+                                    "$white_rating.after",
+                                    "$white_rating.before",
+                                ]
+                            }
+                        },
+                        "black_delta": {
+                            "$sum": {
+                                "$subtract": [
+                                    "$black_rating.after",
+                                    "$black_rating.before",
+                                ]
+                            }
+                        },
+                    }
+                },
+            ]
+        )
+        .to_list()
+    )
     return [
         OutcomeCount(
             status=row["_id"]["status"],
@@ -477,7 +487,7 @@ def compute_standings(
             engine_id=p.engine_id,
             engine_name=p.engine_name,
             version_id=vid,
-            version=p.version,
+            version_name=p.version_name,
             played=wins[vid] + draws[vid] + losses[vid],
             wins=wins[vid],
             draws=draws[vid],
@@ -488,7 +498,7 @@ def compute_standings(
         )
         for vid, p in parts.items()
     ]
-    rows.sort(key=lambda r: (-r.score, -r.wins, r.engine_name, r.version))
+    rows.sort(key=lambda r: (-r.score, -r.wins, r.engine_name, r.version_name))
     return rows
 
 
@@ -528,7 +538,7 @@ async def tournament_detail(tournament_id: UUID) -> TournamentDetailOut:
     book = await Book.find_one(Book.slug == tour.book) if tour.book else None
     live = (
         await Game.find(
-            Game.tournament_id == tour.id, Game.status == GameStatus.PLAYING
+            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         .sort("+tournament_seq", "+created_at")
         .to_list()
@@ -537,7 +547,7 @@ async def tournament_detail(tournament_id: UUID) -> TournamentDetailOut:
         estimate_remaining_seconds(
             tour.tc,
             progress.pending + progress.playing,
-            await _runner_slots(tour.runner_id),
+            await _runner_slots(ref_id(tour.runner)),
         )
         if tour.status == TournamentStatus.RUNNING
         else None
@@ -549,11 +559,13 @@ async def tournament_detail(tournament_id: UUID) -> TournamentDetailOut:
         status=tour.status,
         rated=tour.rated,
         rating_category=category,
-        runner_id=tour.runner_id,
+        runner_id=ref_id(tour.runner),
         created_by=tour.created_by,
         tc=tour.tc,
         games_per_pairing=tour.games_per_pairing,
-        gauntlet_head_version_id=tour.gauntlet_head_version_id,
+        gauntlet_head_version_id=(
+            ref_id(tour.gauntlet_head) if tour.gauntlet_head is not None else None
+        ),
         book=tour.book,
         book_name=book.name if book is not None else None,
         participants=[
@@ -575,15 +587,15 @@ async def tournament_games(
     offset: int,
 ) -> TournamentGamesOut:
     await get_tournament(tournament_id)
-    query: dict[str, object] = {"tournament_id": tournament_id}
+    query = [ref_field(Game.tournament) == tournament_id]
     if status is not None:
-        query["status"] = status
-    total = await Game.find(query).count()
+        query.append(Game.status == status)
+    total = await Game.find(*query).count()
     # Results read newest first; everything else in schedule order.
     finished = status in (GameStatus.ENDED, GameStatus.ABORTED)
     order = ("-ended_at", "+tournament_seq") if finished else ("+tournament_seq",)
     docs = (
-        await Game.find(query)
+        await Game.find(*query)
         .sort(*order, "+created_at")
         .skip(offset)
         .limit(limit)
@@ -607,7 +619,7 @@ async def list_tournaments(limit: int) -> list[TournamentOut]:
             rated=t.rated,
             rating_category=ratings.category(t.tc),
             tc=t.tc,
-            runner_id=t.runner_id,
+            runner_id=ref_id(t.runner),
             created_by=t.created_by,
             participant_count=len(t.participants),
             games_total=counts.get(t.id, (0, 0))[0],
@@ -622,20 +634,23 @@ async def list_tournaments(limit: int) -> list[TournamentOut]:
 async def _game_counts(tournament_ids: list[UUID]) -> dict[UUID, tuple[int, int]]:
     if not tournament_ids:
         return {}
-    rows = await Game.aggregate(
-        [
-            {"$match": {"tournament_id": {"$in": tournament_ids}}},
-            {
-                "$group": {
-                    "_id": "$tournament_id",
-                    "total": {"$sum": 1},
-                    "completed": {
-                        "$sum": {"$cond": [{"$eq": ["$status", "ended"]}, 1, 0]}
-                    },
-                }
-            },
-        ]
-    ).to_list()
+    rows = (
+        await Game.find(In(ref_field(Game.tournament), tournament_ids))
+        .aggregate(
+            [
+                {
+                    "$group": {
+                        "_id": "$tournament.$id",
+                        "total": {"$sum": 1},
+                        "completed": {
+                            "$sum": {"$cond": [{"$eq": ["$status", "ended"]}, 1, 0]}
+                        },
+                    }
+                },
+            ]
+        )
+        .to_list()
+    )
     return {row["_id"]: (row["total"], row["completed"]) for row in rows}
 
 

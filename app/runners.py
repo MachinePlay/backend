@@ -6,10 +6,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
+from beanie.operators import In
 from machineplay import schemas
 
 from app.exceptions import ForbiddenError, NotFoundError
-from app.models import Game, Runner as RunnerDoc, User, utcnow
+from app.models import Game, Runner as RunnerDoc, User, ref_field, ref_id, utcnow
 from app.schemas import RunnerLiveEvent, RunnerOut, RunnerUpdateRequest
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,7 @@ async def upsert_on_connect(
         await doc.insert()
         logger.info("registered new runner id=%s owner=%s", runner_id, user.login)
         return doc
-    if doc.owner.ref.id != user.id:
+    if ref_id(doc.owner) != user.id:
         logger.warning(
             "runner id=%s owned by %s; rejecting connect from %s",
             runner_id,
@@ -177,17 +178,14 @@ async def touch_last_seen(runner_id: UUID) -> None:
 
 
 async def _games_played(runner_ids: list[UUID]) -> dict[UUID, int]:
-    rows = await Game.aggregate(
-        [
-            {
-                "$match": {
-                    "runner_id": {"$in": runner_ids},
-                    "status": schemas.GameStatus.ENDED,
-                }
-            },
-            {"$group": {"_id": "$runner_id", "n": {"$sum": 1}}},
-        ]
-    ).to_list()
+    rows = (
+        await Game.find(
+            In(ref_field(Game.runner), runner_ids),
+            Game.status == schemas.GameStatus.ENDED,
+        )
+        .aggregate([{"$group": {"_id": "$runner.$id", "n": {"$sum": 1}}}])
+        .to_list()
+    )
     return {row["_id"]: row["n"] for row in rows}
 
 
@@ -230,7 +228,7 @@ async def edit_runner(
     doc = await RunnerDoc.get(runner_id)
     if doc is None:
         raise NotFoundError("runner not found", details={"runner_id": str(runner_id)})
-    if doc.owner.ref.id != user.id:
+    if ref_id(doc.owner) != user.id:
         raise ForbiddenError("only the runner's owner can edit it")
     if patch.name is not None:
         doc.name = patch.name

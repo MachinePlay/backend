@@ -11,7 +11,15 @@ from machineplay.schemas import GameStatus
 from app.auth import mint_token
 from app.config import settings
 from app.main import app
-from app.models import Engine, EngineVersion, Game, RatingChange, User, utcnow
+from app.models import (
+    Engine,
+    EngineVersion,
+    Game,
+    RatingChange,
+    User,
+    ref_field,
+    utcnow,
+)
 from tests import factories
 
 
@@ -46,7 +54,7 @@ def _game(white: Engine, black: Engine, status: GameStatus, **fields: Any) -> Ga
 
 
 async def _only_version(engine: Engine) -> EngineVersion:
-    version = await EngineVersion.find_one({"engine.$id": engine.id})
+    version = await EngineVersion.find_one(ref_field(EngineVersion.engine) == engine.id)
     assert version is not None
     return version
 
@@ -180,7 +188,7 @@ async def test_edit_engine_rename_frees_the_old_name() -> None:
 
     revived = await Engine(name="sf", owner=alice, owner_login="alice").insert()
     assert revived.id != original.id
-    assert await Engine.find({"owner.$id": alice.id}).count() == 2
+    assert await Engine.find(ref_field(Engine.owner) == alice.id).count() == 2
 
 
 async def test_delete_engine_owner(manifest_deletes: list[tuple[str, str]]) -> None:
@@ -195,7 +203,10 @@ async def test_delete_engine_owner(manifest_deletes: list[tuple[str, str]]) -> N
 
     assert resp.status_code == 204
     assert await Engine.get(engine.id) is None
-    assert await EngineVersion.find({"engine.$id": engine.id}).count() == 0
+    assert (
+        await EngineVersion.find(ref_field(EngineVersion.engine) == engine.id).count()
+        == 0
+    )
     assert await Game.get(game.id) is not None
     assert manifest_deletes == [("alice/sf", "sha256:aaa")]
 
@@ -271,7 +282,7 @@ async def test_rename_version_owner() -> None:
     other = await _engine_with_version(alice, "lc0")
     version = await _only_version(engine)
     played = await _game(
-        engine, other, GameStatus.ENDED, white_version_id=version.id
+        engine, other, GameStatus.ENDED, white_version=version
     ).insert()
 
     async with _client(as_user=alice) as client:
@@ -289,7 +300,7 @@ async def test_rename_version_owner() -> None:
         "sha256:aaa",
     )
     history = await Game.get(played.id)
-    assert history is not None and history.white_version == "v1"
+    assert history is not None and history.white_version_name == "v1"
 
 
 async def test_rename_version_rejects_bad_labels_and_clashes() -> None:
@@ -354,9 +365,7 @@ async def test_delete_version_owner(manifest_deletes: list[tuple[str, str]]) -> 
         image_repository="alice/sf",
         image_digest="sha256:bbb",
     ).insert()
-    played = await _game(
-        engine, other, GameStatus.ENDED, white_version_id=old.id
-    ).insert()
+    played = await _game(engine, other, GameStatus.ENDED, white_version=old).insert()
 
     async with _client(as_user=alice) as client:
         resp = await client.delete(f"/user/alice/sf/version/{old.id}")
@@ -367,7 +376,7 @@ async def test_delete_version_owner(manifest_deletes: list[tuple[str, str]]) -> 
     assert await Engine.get(engine.id) is not None
     # The finished game renders from its denormalized names/version strings.
     history = await Game.get(played.id)
-    assert history is not None and history.white_version == "v1"
+    assert history is not None and history.white_version_name == "v1"
     assert manifest_deletes == [("alice/sf", "sha256:aaa")]
 
 
@@ -405,7 +414,7 @@ async def test_delete_version_blocked_while_its_own_games_are_active(
         image_repository="alice/sf",
         image_digest="sha256:bbb",
     ).insert()
-    await _game(other, engine, GameStatus.PENDING, black_version_id=entered.id).insert()
+    await _game(other, engine, GameStatus.PENDING, black_version=entered).insert()
 
     async with _client(as_user=alice) as client:
         blocked = await client.delete(f"/user/alice/sf/version/{entered.id}")
@@ -493,11 +502,11 @@ async def test_engine_stats_count_finished_games_from_both_sides() -> None:
 
     won = finished(a, b, "1-0")
     won.rated, won.rated_at, won.tc = True, utcnow(), "180+2"
-    won.white_version_id = va.id
+    won.white_version = EngineVersion.link_from_id(va.id)
     won.white_rating = RatingChange(before=1500, after=1520)
     old = finished(b, a, "0-1")
     old.rated, old.rated_at, old.tc = True, utcnow(), "180+2"
-    old.black_version_id = va.id
+    old.black_version = EngineVersion.link_from_id(va.id)
     old.black_rating = RatingChange(before=1480, after=1500)
     old.ended_at = utcnow() - timedelta(days=8)
     await won.insert()

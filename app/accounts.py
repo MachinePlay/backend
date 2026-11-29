@@ -10,6 +10,7 @@ because they carry denormalized names and versions.
 import logging
 from uuid import UUID
 
+from beanie.operators import In, Or
 from machineplay.schemas import GameStatus, StopGame
 
 from app import engines, runners, streaming, tournaments
@@ -21,6 +22,7 @@ from app.models import (
     Tournament,
     TournamentStatus,
     User,
+    ref_field,
     utcnow,
 )
 from app.schemas import RunnerLiveEvent
@@ -42,20 +44,24 @@ async def delete_account(user: User) -> None:
     """
     logger.info("deleting account %s id=%s", user.login, user.id)
 
-    await ApiToken.find({"user.$id": user.id}).delete()
+    await ApiToken.find(ref_field(ApiToken.user) == user.id).delete()
 
-    engine_ids = [e.id for e in await Engine.find({"owner.$id": user.id}).to_list()]
-    runner_ids = [r.id for r in await RunnerDoc.find({"owner.$id": user.id}).to_list()]
+    owned_engines = await Engine.find(ref_field(Engine.owner) == user.id).to_list()
+    owned_runners = await RunnerDoc.find(
+        ref_field(RunnerDoc.owner) == user.id
+    ).to_list()
+    engine_ids = [e.id for e in owned_engines]
+    runner_ids = [r.id for r in owned_runners]
 
     await _abort_running_tournaments(user.id, runner_ids)
     await _abort_active_games(engine_ids, runner_ids)
 
     await engines.delete_owned_engines(user)
-    await RunnerDoc.find({"owner.$id": user.id}).delete()
+    await RunnerDoc.find(ref_field(RunnerDoc.owner) == user.id).delete()
     for runner_id in runner_ids:
         _drop_runner_connection(runner_id)
 
-    await Tournament.find(Tournament.creator_id == user.id).update(
+    await Tournament.find(ref_field(Tournament.creator) == user.id).update(
         {"$set": {"created_by": DELETED_LOGIN}}
     )
 
@@ -72,7 +78,10 @@ async def _abort_running_tournaments(user_id: UUID, runner_ids: list[UUID]) -> N
     """Tournaments the account created or that run on its runners."""
     running = await Tournament.find(
         Tournament.status == TournamentStatus.RUNNING,
-        {"$or": [{"creator_id": user_id}, {"runner_id": {"$in": runner_ids}}]},
+        Or(
+            ref_field(Tournament.creator) == user_id,
+            In(ref_field(Tournament.runner), runner_ids),
+        ),
     ).to_list()
     for tour in running:
         await tournaments.abort_tournament(tour, REASON)
@@ -81,14 +90,12 @@ async def _abort_running_tournaments(user_id: UUID, runner_ids: list[UUID]) -> N
 async def _abort_active_games(engine_ids: list[UUID], runner_ids: list[UUID]) -> None:
     """Pending or playing games of the account's engines or on its runners."""
     active = await Game.find(
-        {
-            "$or": [
-                {"white.$id": {"$in": engine_ids}},
-                {"black.$id": {"$in": engine_ids}},
-                {"runner_id": {"$in": runner_ids}},
-            ],
-            "status": {"$in": [GameStatus.PENDING, GameStatus.PLAYING]},
-        }
+        Or(
+            In(ref_field(Game.white), engine_ids),
+            In(ref_field(Game.black), engine_ids),
+            In(ref_field(Game.runner), runner_ids),
+        ),
+        In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
     ).to_list()
     for doc in active:
         await _end_game(doc.id)

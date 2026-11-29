@@ -2,7 +2,7 @@
 
 from app import engines, games, runners
 from app.exceptions import NotFoundError
-from app.models import Engine, Runner, Tournament, User
+from app.models import Engine, Runner, Tournament, User, ref_field
 from app.schemas import UserProfileOut
 
 
@@ -20,7 +20,7 @@ async def by_login(login: str) -> User:
 
 async def profile(login: str) -> UserProfileOut:
     user = await by_login(login)
-    owned = await Engine.find({"owner.$id": user.id}).to_list()
+    owned = await Engine.find(ref_field(Engine.owner) == user.id).to_list()
     recent = await games.recent_games([e.id for e in owned])
     return UserProfileOut(
         login=user.login,
@@ -30,9 +30,11 @@ async def profile(login: str) -> UserProfileOut:
         engines=await engines.to_out(owned),
         games=await games.to_out(recent),
         runners=await runners.to_out(
-            await Runner.find({"owner.$id": user.id}).sort("+created_at").to_list()
+            await Runner.find(ref_field(Runner.owner) == user.id)
+            .sort("+created_at")
+            .to_list()
         ),
         tournament_count=await Tournament.find(
-            Tournament.creator_id == user.id
+            ref_field(Tournament.creator) == user.id
         ).count(),
     )

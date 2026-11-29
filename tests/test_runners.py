@@ -317,7 +317,7 @@ async def test_runner_detail_lists_playing_and_finished_games() -> None:
     engine = await Engine(name="e", owner=owner, owner_login="rio").insert()
 
     def game(status: ws_schemas.GameStatus) -> Game:
-        return factories.game(engine, runner_id=doc.id, status=status)
+        return factories.game(engine, runner=doc, status=status)
 
     await game(ws_schemas.GameStatus.PLAYING).insert()
     await game(ws_schemas.GameStatus.ENDED).insert()

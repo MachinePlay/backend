@@ -17,6 +17,7 @@ from app.models import (
     Tournament,
     TournamentFormat,
     User,
+    ref_field,
     utcnow,
 )
 from tests import factories
@@ -121,7 +122,7 @@ async def test_user_from_token_throttles_last_used_writes() -> None:
     plaintext = await mint_token(user)
 
     async def stored_last_used() -> Any:
-        token = await ApiToken.find_one({"user.$id": user.id})
+        token = await ApiToken.find_one(ref_field(ApiToken.user) == user.id)
         assert token is not None
         return token.last_used_at
 
@@ -135,7 +136,7 @@ async def test_user_from_token_throttles_last_used_writes() -> None:
     assert await stored_last_used() == first
 
     # Backdate past the window; the next use refreshes the timestamp.
-    token = await ApiToken.find_one({"user.$id": user.id})
+    token = await ApiToken.find_one(ref_field(ApiToken.user) == user.id)
     assert token is not None
     stale = utcnow() - LAST_USED_THROTTLE - timedelta(seconds=1)
     await token.set({ApiToken.last_used_at: stale})
@@ -233,9 +234,9 @@ async def test_profile_lists_runners_and_counts_tournaments() -> None:
     await Runner(id=uuid4(), owner=user, owner_login="owner", name="box").insert()
     await Tournament(
         name="t",
-        creator_id=user.id,
+        creator=user,
         created_by="owner",
-        runner_id=uuid4(),
+        runner=Runner.link_from_id(uuid4()),
         tc="10+0.1",
         format=TournamentFormat.ROUND_ROBIN,
         games_per_pairing=1,

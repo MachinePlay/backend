@@ -13,8 +13,11 @@ from app.models import (
     Rating,
     RatingCategory,
     Runner,
+    Tournament,
     TournamentFormat,
     User,
+    ref_field,
+    ref_id,
 )
 from app.schemas import TournamentCreateRequest, TournamentEntry
 
@@ -52,7 +55,9 @@ def test_category_by_estimated_duration(tc: str, expected: RatingCategory) -> No
 
 
 async def _version(owner: User, name: str, version: str = "v1") -> EngineVersion:
-    engine = await Engine.find_one({"owner.$id": owner.id}, Engine.name == name)
+    engine = await Engine.find_one(
+        ref_field(Engine.owner) == owner.id, Engine.name == name
+    )
     if engine is None:
         engine = await Engine(name=name, owner=owner, owner_login=owner.login).insert()
     doc = await EngineVersion(
@@ -77,20 +82,20 @@ async def _game(
     rated: bool = True,
     status: GameStatus = GameStatus.ENDED,
 ) -> Game:
-    w_engine = await Engine.get(white.engine.ref.id)
-    b_engine = await Engine.get(black.engine.ref.id)
+    w_engine = await Engine.get(ref_id(white.engine))
+    b_engine = await Engine.get(ref_id(black.engine))
     assert w_engine is not None and b_engine is not None
     return await Game(
         white=w_engine,
         black=b_engine,
         white_name=w_engine.name,
         black_name=b_engine.name,
-        white_version=white.version,
-        black_version=black.version,
-        white_version_id=white.id,
-        black_version_id=black.id,
+        white_version=white,
+        black_version=black,
+        white_version_name=white.version,
+        black_version_name=black.version,
         tc=tc,
-        tournament_id=uuid4() if rated else None,
+        tournament=Tournament.link_from_id(uuid4()) if rated else None,
         rated=rated,
         status=status,
         result=result,
@@ -272,15 +277,15 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
                 format=TournamentFormat.ROUND_ROBIN,
                 rated=rated,
                 entries=[
-                    TournamentEntry(engine_id=a.engine.ref.id),
-                    TournamentEntry(engine_id=b.engine.ref.id),
+                    TournamentEntry(engine_id=ref_id(a.engine)),
+                    TournamentEntry(engine_id=ref_id(b.engine)),
                 ],
                 games_per_pairing=1,
                 runner_id=conn.runner_id,
                 tc="60+1",
             ),
         )
-        game = await Game.find_one(Game.tournament_id == tour.id)
+        game = await Game.find_one(ref_field(Game.tournament) == tour.id)
         assert game is not None and game.rated == rated
         await streaming.finish_game(
             game.id, GameEndEvent(result="1-0", status=GameStatus.ENDED)

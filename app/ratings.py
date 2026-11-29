@@ -10,6 +10,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
+from beanie import Link
 from machineplay.schemas import GameEndEvent, GameStatus
 from pydantic import BaseModel, Field
 from pymongo import UpdateOne
@@ -23,6 +24,7 @@ from app.models import (
     RatingCategory,
     RatingChange,
     User,
+    ref_id,
     utcnow,
 )
 
@@ -61,8 +63,8 @@ class _Unrated(BaseModel):
     """The few fields rating needs; full game docs run to ~100KB."""
 
     id: UUID = Field(alias="_id")
-    white_version_id: UUID
-    black_version_id: UUID
+    white_version: Link[EngineVersion]
+    black_version: Link[EngineVersion]
     result: str
     tc: str
 
@@ -112,7 +114,7 @@ async def _rate_unrated() -> int:
         return 0
 
     version_ids = {
-        vid for row in rows for vid in (row.white_version_id, row.black_version_id)
+        ref_id(link) for row in rows for link in (row.white_version, row.black_version)
     }
     versions = {
         v.id: v
@@ -123,8 +125,8 @@ async def _rate_unrated() -> int:
     game_ops: list[UpdateOne] = []
     for row in rows:
         update: dict[str, Any] = {"rated_at": now}
-        white = versions.get(row.white_version_id)
-        black = versions.get(row.black_version_id)
+        white = versions.get(ref_id(row.white_version))
+        black = versions.get(ref_id(row.black_version))
         # A deleted version leaves the game marked rated with no change.
         if white is not None and black is not None and white.id != black.id:
             cat = category(row.tc)

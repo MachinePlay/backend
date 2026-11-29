@@ -320,16 +320,16 @@ async def test_game_list_names_the_tournament_and_carries_the_latest_score() -> 
     _, user, engine, _ = await _setup()
     tour = await Tournament(
         name="Winter Open",
-        creator_id=user.id,
+        creator=user,
         created_by=user.login,
-        runner_id=uuid4(),
+        runner=Runner.link_from_id(uuid4()),
         tc="10+0.1",
         format=TournamentFormat.ROUND_ROBIN,
         games_per_pairing=1,
     ).insert()
     await factories.game(
         engine,
-        tournament_id=tour.id,
+        tournament=tour,
         status=ws_schemas.GameStatus.PLAYING,
         moves=["e4", "e5", "Nf3"],
         # Black's +50 from its own side is -50 for White; the later None and

@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import uuid4
 
-from app.models import Engine, Game
+from app.models import Engine, EngineVersion, Game
 
 
 def game(white: Engine, black: Engine | None = None, /, **fields: Any) -> Game:
@@ -11,10 +11,10 @@ def game(white: Engine, black: Engine | None = None, /, **fields: Any) -> Game:
     defaults: dict[str, Any] = {
         "white_name": white.name,
         "black_name": black.name,
-        "white_version": "v1",
-        "black_version": "v1",
-        "white_version_id": uuid4(),
-        "black_version_id": uuid4(),
+        "white_version": EngineVersion.link_from_id(uuid4()),
+        "black_version": EngineVersion.link_from_id(uuid4()),
+        "white_version_name": "v1",
+        "black_version_name": "v1",
         "tc": "30+0.3",
     }
     return Game(white=white, black=black, **(defaults | fields))

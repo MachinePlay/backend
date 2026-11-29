@@ -23,7 +23,7 @@ from fastapi import Depends, Request
 from app import users
 from app.config import settings
 from app.exceptions import AppException, AuthError, ConflictError, NotFoundError
-from app.models import ApiToken, User, utcnow
+from app.models import ApiToken, User, ref_field, ref_id, utcnow
 from app.schemas import PendingSignupOut
 
 logger = logging.getLogger(__name__)
@@ -84,12 +84,16 @@ async def mint_token(user: User) -> str:
 
 
 async def list_tokens(user: User) -> list[ApiToken]:
-    return await ApiToken.find({"user.$id": user.id}).sort("-created_at").to_list()
+    return (
+        await ApiToken.find(ref_field(ApiToken.user) == user.id)
+        .sort("-created_at")
+        .to_list()
+    )
 
 
 async def revoke_token(user: User, token_id: UUID) -> None:
     token = await ApiToken.get(token_id)
-    if token is None or token.user.ref.id != user.id:
+    if token is None or ref_id(token.user) != user.id:
         raise NotFoundError("token not found")
     await token.delete()
     logger.info("revoked api token %s for user=%s", token.prefix, user.login)
@@ -107,7 +111,7 @@ async def user_from_token(plaintext: str) -> User | None:
     if token is None:
         return None
     await _touch_last_used(token)
-    return await User.get(token.user.ref.id)
+    return await User.get(ref_id(token.user))
 
 
 async def _touch_last_used(token: ApiToken) -> None:

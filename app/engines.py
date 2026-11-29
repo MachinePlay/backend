@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from beanie import Link
+from beanie.operators import And, In, Or
 from machineplay.schemas import GameStatus
 from pydantic import BaseModel
 
@@ -21,6 +23,8 @@ from app.models import (
     RatingCategory,
     RatingChange,
     User,
+    ref_field,
+    ref_id,
     utcnow,
 )
 from app.schemas import (
@@ -84,20 +88,23 @@ class _VersionSummary(NamedTuple):
 async def _version_summaries(engine_ids: list[UUID]) -> dict[UUID, _VersionSummary]:
     if not engine_ids:
         return {}
-    rows = await EngineVersion.aggregate(
-        [
-            {"$match": {"engine.$id": {"$in": engine_ids}}},
-            {"$sort": {"created_at": -1}},
-            {
-                "$group": {
-                    "_id": "$engine.$id",
-                    "count": {"$sum": 1},
-                    "latest": {"$first": "$_id"},
-                    "ratings": {"$first": "$ratings"},
-                }
-            },
-        ]
-    ).to_list()
+    rows = (
+        await EngineVersion.find(In(ref_field(EngineVersion.engine), engine_ids))
+        .aggregate(
+            [
+                {"$sort": {"created_at": -1}},
+                {
+                    "$group": {
+                        "_id": "$engine.$id",
+                        "count": {"$sum": 1},
+                        "latest": {"$first": "$_id"},
+                        "ratings": {"$first": "$ratings"},
+                    }
+                },
+            ]
+        )
+        .to_list()
+    )
     return {
         row["_id"]: _VersionSummary(
             row["count"],
@@ -140,28 +147,36 @@ async def _game_stats(engine_ids: list[UUID]) -> dict[UUID, _GameStats]:
     totals: dict[UUID, dict[str, Any]] = defaultdict(
         lambda: {"games": 0, "wins": 0, "draws": 0, "losses": 0, "last": None}
     )
-    for side, win, loss in (("white", "1-0", "0-1"), ("black", "0-1", "1-0")):
-        rows = await Game.aggregate(
-            [
-                {
-                    "$match": {
-                        f"{side}.$id": {"$in": engine_ids},
-                        "status": {"$in": [GameStatus.ENDED, GameStatus.PLAYING]},
-                    }
-                },
-                {
-                    "$group": {
-                        "_id": {"e": f"${side}.$id", "o": _outcome(win, loss)},
-                        "ended": {
-                            "$sum": {
-                                "$cond": [{"$eq": ["$status", GameStatus.ENDED]}, 1, 0]
-                            }
-                        },
-                        "last": {"$max": "$created_at"},
-                    }
-                },
-            ]
-        ).to_list()
+    for side, link, win, loss in (
+        ("white", Game.white, "1-0", "0-1"),
+        ("black", Game.black, "0-1", "1-0"),
+    ):
+        rows = (
+            await Game.find(
+                In(ref_field(link), engine_ids),
+                In(Game.status, [GameStatus.ENDED, GameStatus.PLAYING]),
+            )
+            .aggregate(
+                [
+                    {
+                        "$group": {
+                            "_id": {"e": f"${side}.$id", "o": _outcome(win, loss)},
+                            "ended": {
+                                "$sum": {
+                                    "$cond": [
+                                        {"$eq": ["$status", GameStatus.ENDED]},
+                                        1,
+                                        0,
+                                    ]
+                                }
+                            },
+                            "last": {"$max": "$created_at"},
+                        }
+                    },
+                ]
+            )
+            .to_list()
+        )
         for row in rows:
             t = totals[row["_id"]["e"]]
             outcome = row["_id"].get("o")
@@ -184,8 +199,8 @@ WEEK = timedelta(days=7)
 
 
 class _RatedGame(BaseModel):
-    white_version_id: UUID
-    black_version_id: UUID
+    white_version: Link[EngineVersion]
+    black_version: Link[EngineVersion]
     white_rating: RatingChange | None = None
     black_rating: RatingChange | None = None
     tc: str
@@ -215,8 +230,8 @@ async def _week_deltas(
     for g in rows:
         cat = ratings.category(g.tc)
         for vid, change in (
-            (g.white_version_id, g.white_rating),
-            (g.black_version_id, g.black_rating),
+            (ref_id(g.white_version), g.white_rating),
+            (ref_id(g.black_version), g.black_rating),
         ):
             if vid in wanted and change is not None:
                 out[vid][cat] = out[vid].get(cat, 0.0) + change.after - change.before
@@ -258,7 +273,9 @@ async def list_engines() -> list[EngineOut]:
 
 
 async def by_name(owner: User, name: str) -> Engine:
-    engine = await Engine.find_one({"owner.$id": owner.id}, Engine.name == name.lower())
+    engine = await Engine.find_one(
+        ref_field(Engine.owner) == owner.id, Engine.name == name.lower()
+    )
     if engine is None:
         raise NotFoundError("engine not found")
     return engine
@@ -266,7 +283,7 @@ async def by_name(owner: User, name: str) -> Engine:
 
 async def detail(engine: Engine) -> EngineDetailOut:
     versions = (
-        await EngineVersion.find({"engine.$id": engine.id})
+        await EngineVersion.find(ref_field(EngineVersion.engine) == engine.id)
         .sort("-created_at")
         .to_list()
     )
@@ -279,13 +296,13 @@ async def detail(engine: Engine) -> EngineDetailOut:
 
 
 def _require_owner(user: User, engine: Engine, action: str) -> None:
-    if engine.owner.ref.id != user.id and not user.is_admin:
+    if ref_id(engine.owner) != user.id and not user.is_admin:
         raise ForbiddenError(f"only the owner can {action}")
 
 
 async def version_by_id(engine: Engine, version_id: UUID) -> EngineVersion:
     version = await EngineVersion.get(version_id)
-    if version is None or version.engine.ref.id != engine.id:
+    if version is None or ref_id(version.engine) != engine.id:
         raise NotFoundError("engine version not found")
     return version
 
@@ -301,7 +318,7 @@ async def edit_engine(user: User, engine: Engine, patch: EngineUpdateRequest) ->
             raise ConflictError(ENGINE_NAME_ERROR)
         if name != engine.name:
             clash = await Engine.find_one(
-                {"owner.$id": engine.owner.ref.id}, Engine.name == name
+                ref_field(Engine.owner) == ref_id(engine.owner), Engine.name == name
             )
             if clash is not None:
                 raise ConflictError(f"{engine.owner_login}/{name} already exists")
@@ -328,7 +345,8 @@ async def edit_version(
             raise ConflictError(ENGINE_VERSION_ERROR)
         if label != version.version:
             clash = await EngineVersion.find_one(
-                {"engine.$id": engine.id}, EngineVersion.version == label
+                ref_field(EngineVersion.engine) == engine.id,
+                EngineVersion.version == label,
             )
             if clash is not None:
                 raise ConflictError(
@@ -361,13 +379,17 @@ async def delete_version(user: User, engine: Engine, version_id: UUID) -> None:
 
     # Engine id included so the query rides the white/black indexes.
     active = await Game.find(
-        {
-            "$or": [
-                {"white.$id": engine.id, "white_version_id": version.id},
-                {"black.$id": engine.id, "black_version_id": version.id},
-            ],
-            "status": {"$in": [GameStatus.PENDING, GameStatus.PLAYING]},
-        }
+        Or(
+            And(
+                ref_field(Game.white) == engine.id,
+                ref_field(Game.white_version) == version.id,
+            ),
+            And(
+                ref_field(Game.black) == engine.id,
+                ref_field(Game.black_version) == version.id,
+            ),
+        ),
+        In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
     ).count()
     if active:
         raise ConflictError(
@@ -420,10 +442,8 @@ async def delete_engine(user: User, engine: Engine) -> None:
     Refused while it has games pending or playing."""
     _require_owner(user, engine, "delete an engine")
     active = await Game.find(
-        {
-            "$or": [{"white.$id": engine.id}, {"black.$id": engine.id}],
-            "status": {"$in": [GameStatus.PENDING, GameStatus.PLAYING]},
-        }
+        Or(ref_field(Game.white) == engine.id, ref_field(Game.black) == engine.id),
+        In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
     ).count()
     if active:
         raise ConflictError(
@@ -431,8 +451,9 @@ async def delete_engine(user: User, engine: Engine) -> None:
             "cancel them or wait for them to finish"
         )
 
-    versions = await EngineVersion.find({"engine.$id": engine.id}).to_list()
-    await EngineVersion.find({"engine.$id": engine.id}).delete()
+    of_engine = ref_field(EngineVersion.engine) == engine.id
+    versions = await EngineVersion.find(of_engine).to_list()
+    await EngineVersion.find(of_engine).delete()
     await engine.delete()
     logger.info(
         "deleted engine %s/%s id=%s (%d versions)",
@@ -447,13 +468,13 @@ async def delete_engine(user: User, engine: Engine) -> None:
 async def delete_owned_engines(user: User) -> int:
     """Account deletion's unchecked `delete_engine`: the caller has already
     ended the account's active games."""
-    owned = await Engine.find({"owner.$id": user.id}).to_list()
+    owned = await Engine.find(ref_field(Engine.owner) == user.id).to_list()
     if not owned:
         return 0
-    engine_ids = [e.id for e in owned]
-    versions = await EngineVersion.find({"engine.$id": {"$in": engine_ids}}).to_list()
-    await EngineVersion.find({"engine.$id": {"$in": engine_ids}}).delete()
-    await Engine.find({"owner.$id": user.id}).delete()
+    of_engines = In(ref_field(EngineVersion.engine), [e.id for e in owned])
+    versions = await EngineVersion.find(of_engines).to_list()
+    await EngineVersion.find(of_engines).delete()
+    await Engine.find(ref_field(Engine.owner) == user.id).delete()
     logger.info(
         "deleted %d engine(s) and %d version(s) owned by %s",
         len(owned),
@@ -485,14 +506,16 @@ async def register_version(
     if repository.split("/", 1)[0] != namespace:
         raise ConflictError(f"repository must be namespaced under {namespace!r}")
 
-    engine = await Engine.find_one({"owner.$id": user.id}, Engine.name == name)
+    engine = await Engine.find_one(
+        ref_field(Engine.owner) == user.id, Engine.name == name
+    )
     if engine is None:
         engine = Engine(name=name, owner=user, owner_login=user.login)
         await engine.insert()
         logger.info("created engine %s/%s id=%s", user.login, name, engine.id)
 
     existing = await EngineVersion.find_one(
-        {"engine.$id": engine.id}, EngineVersion.version == version
+        ref_field(EngineVersion.engine) == engine.id, EngineVersion.version == version
     )
     if existing is not None:
         raise ConflictError(

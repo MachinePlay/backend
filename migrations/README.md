@@ -19,7 +19,8 @@ On production, `just deploy` handles it. When migrations are pending it stops
 the backend, takes a backup, migrates and starts the backend again. Backups
 are `mongodump` archives in `/var/backups/machineplay` on the VPS, and only
 the newest two are kept; `just backup` takes one by hand. If a migration
-fails, the backend stays stopped. Fix it and deploy again, or restore:
+fails, the backend stays stopped. Fix it and deploy again, or restore, with
+`/etc/machineplay/backend.env` loaded:
 
 ```sh
 mongorestore --uri="$MONGO_URL" --drop --gzip --archive=/var/backups/machineplay/<file>

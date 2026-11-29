@@ -16,5 +16,6 @@ def game(white: Engine, black: Engine | None = None, /, **fields: Any) -> Game:
         "white_version_name": "v1",
         "black_version_name": "v1",
         "tc": "30+0.3",
+        "creator": white.owner,
     }
     return Game(white=white, black=black, **(defaults | fields))

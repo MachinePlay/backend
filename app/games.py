@@ -10,7 +10,12 @@ from beanie.operators import In, Or
 from machineplay import schemas
 
 from app import books, ratings, runners, streaming
-from app.exceptions import ConflictError, NotFoundError, RunnerBusyError
+from app.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    RunnerBusyError,
+)
 from app.models import (
     Engine,
     EngineVersion,
@@ -109,6 +114,7 @@ def build_game(
     white_version: EngineVersion,
     black_version: EngineVersion,
     tc: str,
+    creator: User,
     runner_id: UUID | None = None,
     tournament: Tournament | None = None,
     tournament_seq: int | None = None,
@@ -129,6 +135,7 @@ def build_game(
         black_version=black_version,
         white_version_name=white_version.version,
         black_version_name=black_version.version,
+        creator=creator,
         runner=Runner.link_from_id(runner_id) if runner_id is not None else None,
         tournament=tournament,
         tournament_seq=tournament_seq,
@@ -145,6 +152,7 @@ async def create_game(
     white_version: EngineVersion,
     black_version: EngineVersion,
     tc: str,
+    creator: User,
     runner_id: UUID | None = None,
     book: str | None = None,
     opening_moves: list[str] | None = None,
@@ -155,6 +163,7 @@ async def create_game(
         white_version,
         black_version,
         tc,
+        creator,
         runner_id,
         book=book,
         opening_moves=opening_moves,
@@ -251,6 +260,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
         white_version,
         black_version,
         tc=payload.tc,
+        creator=user,
         runner_id=runner.runner_id,
         book=book.slug if book is not None else None,
         opening_moves=opening,
@@ -268,9 +278,20 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
     )
 
 
+async def _can_cancel(user: User, doc: Game) -> bool:
+    if user.is_admin or doc.creator_id == user.id:
+        return True
+    runner = await Runner.get(doc.runner_id) if doc.runner_id is not None else None
+    return runner is not None and ref_id(runner.owner) == user.id
+
+
 async def cancel_game(user: User, game_id: UUID) -> None:
     """Abort a playing game and tell its runner to kill the containers."""
     doc = await get_game(game_id)
+    if not await _can_cancel(user, doc):
+        raise ForbiddenError(
+            "only the game's creator, its runner's owner or an admin can cancel it"
+        )
     if doc.status != schemas.GameStatus.PLAYING:
         raise ConflictError("game is not playing")
     runner = runners.find_by_game(game_id)
@@ -313,7 +334,9 @@ async def game_detail(game_id: UUID) -> GameDetailOut:
     )
     if doc.runner_id is not None:
         runner = await Runner.get(doc.runner_id)
-        detail.runner_name = runner.name if runner is not None else None
+        if runner is not None:
+            detail.runner_name = runner.name
+            detail.runner_owner_id = ref_id(runner.owner)
     cat = ratings.category(doc.tc)
     for side, vid in (("white", doc.white_version_id), ("black", doc.black_version_id)):
         version = await EngineVersion.get(vid)

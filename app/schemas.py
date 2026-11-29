@@ -230,6 +230,7 @@ class GameOut(BaseModel):
     white_clock: float
     black_clock: float
     tc: str
+    creator_id: UUID
     runner_id: UUID | None = None
     tournament_id: UUID | None = None
     tournament_name: str | None = None
@@ -254,6 +255,7 @@ class GameDetailOut(GameOut):
     # Empty while the game is live; the SSE stream carries the transcript.
     uci_tail: list[UciLine] = []
     runner_name: str | None = None
+    runner_owner_id: UUID | None = None
     # Each version's rating now, in the game's category.
     white_current: Rating | None = None
     black_current: Rating | None = None

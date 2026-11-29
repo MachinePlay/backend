@@ -133,11 +133,12 @@ async def test_create_round_robin_dispatches_up_to_capacity() -> None:
         ).count()
         assert playing == 2
         assert conn.active_games == 2
-        # Every game pinned this tournament's runner and tc.
+        # Every game pinned this tournament's runner, tc and creator.
         one = await Game.find_one(ref_field(Game.tournament) == tour.id)
         assert one is not None
         assert one.runner_id == conn.runner_id
         assert one.tc == "10+0.1"
+        assert one.creator_id == user.id
         raw = await Tournament.get_pymongo_collection().find_one({"_id": tour.id})
         assert raw is not None
         assert raw["participants"][0]["engine"] == DBRef("Engine", engines[0].id)

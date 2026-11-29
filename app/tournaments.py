@@ -188,6 +188,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
                 versions_ordered[pairing.white],
                 versions_ordered[pairing.black],
                 tc=payload.tc,
+                creator=user,
                 runner_id=runner.runner_id,
                 tournament=tour,
                 tournament_seq=seq,

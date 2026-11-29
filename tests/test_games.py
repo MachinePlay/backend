@@ -140,7 +140,9 @@ async def test_start_game_schedules_and_persists() -> None:
 async def test_create_game_pending_until_scheduled() -> None:
     _, user, engine, version = await _setup()
     # create_game pins the pairing but leaves it PENDING — not on any runner yet.
-    doc = await games.create_game(engine, engine, version, version, tc="10+0.1")
+    doc = await games.create_game(
+        engine, engine, version, version, tc="10+0.1", creator=user
+    )
     try:
         assert doc.status == ws_schemas.GameStatus.PENDING
         fetched = await Game.get(doc.id)
@@ -239,6 +241,52 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
             # Cancelling a game that isn't playing is a conflict.
             resp = await client.post(f"/game/{game_id}/cancel", headers=headers)
             assert resp.status_code == 409
+    finally:
+        runners.mark_offline(conn)
+
+
+async def test_cancel_game_is_creator_runner_owner_or_admin_only() -> None:
+    headers, user, engine, _ = await _setup()
+    other = await User(github_id=21, login="other").insert()
+    admin = await User(github_id=22, login="admin", is_admin=True).insert()
+    host = await User(github_id=23, login="host").insert()
+    conn = await _online_runner(host, max_games=2)
+    try:
+        async with _client() as client:
+            resp = await client.post(
+                "/game",
+                headers=headers,
+                json={
+                    "white_engine_id": str(engine.id),
+                    "black_engine_id": str(engine.id),
+                    "runner_id": str(conn.runner_id),
+                },
+            )
+            game_id = resp.json()["id"]
+            doc = await Game.get(game_id)
+            assert doc is not None and doc.creator_id == user.id
+
+            other_headers = {"Authorization": f"Bearer {await mint_token(other)}"}
+            resp = await client.post(f"/game/{game_id}/cancel", headers=other_headers)
+            assert resp.status_code == 403
+
+            for canceller in (admin, host):
+                resp = await client.post(
+                    "/game",
+                    headers=headers,
+                    json={
+                        "white_engine_id": str(engine.id),
+                        "black_engine_id": str(engine.id),
+                        "runner_id": str(conn.runner_id),
+                    },
+                )
+                game_id = resp.json()["id"]
+                token = await mint_token(canceller)
+                resp = await client.post(
+                    f"/game/{game_id}/cancel",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                assert resp.status_code == 204
     finally:
         runners.mark_offline(conn)
 

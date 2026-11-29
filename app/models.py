@@ -227,6 +227,8 @@ class Game(UUIDDocument):
     black_version: Link[EngineVersion]
     white_version_name: str
     black_version_name: str
+    # A tournament game's creator is the tournament's.
+    creator: Link[User]
     runner: Link[Runner] | None = None
     tc: str
     # `tournament_seq` is the game's index in the pairing order (interleaved by
@@ -275,6 +277,10 @@ class Game(UUIDDocument):
     @property
     def black_version_id(self) -> UUID:
         return ref_id(self.black_version)
+
+    @property
+    def creator_id(self) -> UUID:
+        return ref_id(self.creator)
 
     @property
     def runner_id(self) -> UUID | None:

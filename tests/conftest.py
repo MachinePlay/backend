@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Iterator
-from datetime import timezone
+from datetime import UTC
 from typing import Any
 
 import pytest
@@ -32,7 +32,7 @@ async def mongo_client(
 ) -> AsyncIterator[AsyncMongoClient[dict[str, Any]]]:
     url = mongo_container.get_connection_url()
     client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(
-        url, tz_aware=True, tzinfo=timezone.utc, uuidRepresentation="standard"
+        url, tz_aware=True, tzinfo=UTC, uuidRepresentation="standard"
     )
     await init_beanie(
         database=client["machineplay_test"],

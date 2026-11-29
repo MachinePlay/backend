@@ -4,14 +4,13 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
-
+from itsdangerous import TimestampSigner
 from machineplay.schemas import GameStatus
 
 from app.auth import mint_token
 from app.config import settings
 from app.main import app
 from app.models import Engine, EngineVersion, Game, RatingChange, User, utcnow
-from itsdangerous import TimestampSigner
 
 
 def _session_cookie(user: User) -> str:

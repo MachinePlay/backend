@@ -4,7 +4,6 @@ import asyncio
 import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
-
 from machineplay import schemas
 
 from app import auth, runners

@@ -1,6 +1,14 @@
 from datetime import datetime
 from uuid import UUID
 
+from machineplay.schemas import (
+    GameStatus,
+    GameStreamEvent,
+    HardwareInfo,
+    SearchInfo,
+    Telemetry,
+    UciLine,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import books
@@ -10,14 +18,6 @@ from app.models import (
     RatingChange,
     TournamentFormat,
     TournamentStatus,
-)
-from machineplay.schemas import (
-    GameStatus,
-    GameStreamEvent,
-    HardwareInfo,
-    SearchInfo,
-    Telemetry,
-    UciLine,
 )
 
 

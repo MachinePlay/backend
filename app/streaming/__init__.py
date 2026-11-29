@@ -4,6 +4,8 @@ game persistence and ending (``lifecycle``), the runner WebSocket
 
 from app.streaming.lifecycle import (
     GameFinishedHook,
+    # For tests that remove the hooks they register.
+    _game_finished_hooks as _game_finished_hooks,
     abort_game,
     abort_orphan_games,
     finish_game,
@@ -26,9 +28,6 @@ from app.streaming.streams import (
     live_stream,
     runner_stream,
 )
-
-# For tests that remove the hooks they register.
-from app.streaming.lifecycle import _game_finished_hooks as _game_finished_hooks
 
 __all__ = [
     "Broadcast",

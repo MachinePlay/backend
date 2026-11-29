@@ -1,9 +1,9 @@
 from uuid import uuid4
 
 import pytest
-
 from machineplay import schemas
 from machineplay.schemas import GameStatus
+
 from app.models import Engine, Game, User
 from app.streaming import persist_event
 

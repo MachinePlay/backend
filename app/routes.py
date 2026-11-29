@@ -2,12 +2,12 @@
 has a description in `TAGS_METADATA` (app/main.py)."""
 
 from collections.abc import AsyncIterable
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, WebSocket
+from fastapi import APIRouter, Query, Request, WebSocket
 from fastapi.responses import RedirectResponse
 from fastapi.sse import EventSourceResponse
-
 from machineplay import schemas
 
 from app import (
@@ -100,14 +100,12 @@ async def logout(request: Request) -> dict[str, bool]:
 
 
 @auth_router.get("/me", response_model=UserOut)
-async def me(user: User = Depends(auth.require_user)) -> User:
+async def me(user: auth.CurrentUser) -> User:
     return user
 
 
 @auth_router.delete("/me")
-async def delete_account(
-    request: Request, user: User = Depends(auth.require_user)
-) -> dict[str, bool]:
+async def delete_account(request: Request, user: auth.CurrentUser) -> dict[str, bool]:
     """Delete the logged-in account: engines, versions and images go, live games
     and tournaments are ended, played history stays."""
     await accounts.delete_account(user)
@@ -116,21 +114,19 @@ async def delete_account(
 
 
 @auth_router.post("/me/tokens", response_model=TokenOut)
-async def create_token(user: User = Depends(auth.require_user)) -> TokenOut:
+async def create_token(user: auth.CurrentUser) -> TokenOut:
     """Mint a CLI API token for the logged-in user (shown once)."""
     return TokenOut(token=await auth.mint_token(user))
 
 
 @auth_router.get("/me/tokens", response_model=list[ApiTokenOut])
-async def list_tokens(user: User = Depends(auth.require_user)) -> list[ApiToken]:
+async def list_tokens(user: auth.CurrentUser) -> list[ApiToken]:
     """The logged-in user's API tokens (prefix + timestamps, never plaintext)."""
     return await auth.list_tokens(user)
 
 
 @auth_router.delete("/me/tokens/{token_id}")
-async def revoke_token(
-    token_id: UUID, user: User = Depends(auth.require_user)
-) -> dict[str, bool]:
+async def revoke_token(token_id: UUID, user: auth.CurrentUser) -> dict[str, bool]:
     await auth.revoke_token(user, token_id)
     return {"success": True}
 
@@ -153,7 +149,7 @@ async def list_engines() -> list[EngineOut]:
 @engines_router.post("/engine/register", response_model=EngineRegisterResponse)
 async def register_engine(
     payload: EngineRegisterRequest,
-    user: User = Depends(auth.require_token_user),
+    user: auth.TokenUser,
 ) -> EngineRegisterResponse:
     """Record an engine version after the CLI pushed its image to the registry."""
     return await engines.register_version(user, payload)
@@ -171,7 +167,7 @@ async def update_engine(
     login: str,
     engine_name: str,
     payload: EngineUpdateRequest,
-    user: User = Depends(auth.require_user),
+    user: auth.CurrentUser,
 ) -> EngineDetailOut:
     """Edit an engine's name/description/tags (owner or admin)."""
     owner = await users.by_login(login)
@@ -181,7 +177,7 @@ async def update_engine(
 
 @engines_router.delete("/user/{login}/{engine_name}")
 async def delete_engine(
-    login: str, engine_name: str, user: User = Depends(auth.require_user)
+    login: str, engine_name: str, user: auth.CurrentUser
 ) -> dict[str, bool]:
     """Delete an engine, its versions, and its registry images (owner/admin)."""
     owner = await users.by_login(login)
@@ -197,7 +193,7 @@ async def update_engine_version(
     engine_name: str,
     version_id: UUID,
     payload: EngineVersionUpdateRequest,
-    user: User = Depends(auth.require_user),
+    user: auth.CurrentUser,
 ) -> EngineDetailOut:
     """Rename one uploaded version's label (owner or admin)."""
     owner = await users.by_login(login)
@@ -211,7 +207,7 @@ async def delete_engine_version(
     login: str,
     engine_name: str,
     version_id: UUID,
-    user: User = Depends(auth.require_user),
+    user: auth.CurrentUser,
 ) -> dict[str, bool]:
     """Delete one uploaded version and its registry image (owner/admin).
     Refused while that version has a game pending or playing."""
@@ -250,7 +246,7 @@ async def get_runner(runner_id: UUID) -> RunnerDetailOut:
 async def update_runner(
     runner_id: UUID,
     payload: RunnerUpdateRequest,
-    user: User = Depends(auth.require_user),
+    user: auth.CurrentUser,
 ) -> RunnerOut:
     """Edit a runner's name/description (owner only)."""
     return await runners.edit_runner(user, runner_id, payload)
@@ -261,22 +257,20 @@ games_router = APIRouter(tags=["Games"])
 
 @games_router.post("/game")
 async def start_game(
-    payload: StartGameRequest, user: User = Depends(auth.require_user)
+    payload: StartGameRequest, user: auth.CurrentUser
 ) -> StartGameResponse:
     return await games.start_game(user, payload)
 
 
 @games_router.post("/game/{game_id}/cancel")
-async def cancel_game(
-    game_id: UUID, user: User = Depends(auth.require_user)
-) -> dict[str, bool]:
+async def cancel_game(game_id: UUID, user: auth.CurrentUser) -> dict[str, bool]:
     """Stop a running game: aborts it and kills its engine containers."""
     await games.cancel_game(user, game_id)
     return {"success": True}
 
 
 @games_router.get("/game", response_model=list[GameOut])
-async def list_games(limit: int = Query(default=50, ge=1, le=200)) -> list[GameOut]:
+async def list_games(limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[GameOut]:
     return await games.to_out(await games.list_games(limit))
 
 
@@ -290,7 +284,7 @@ tournaments_router = APIRouter(tags=["Tournaments"])
 
 @tournaments_router.post("/tournament", response_model=TournamentDetailOut)
 async def create_tournament(
-    payload: TournamentCreateRequest, user: User = Depends(auth.require_user)
+    payload: TournamentCreateRequest, user: auth.CurrentUser
 ) -> TournamentDetailOut:
     """Create a tournament and start dispatching its pairings onto the runner."""
     tour = await tournaments.create_tournament(user, payload)
@@ -299,7 +293,7 @@ async def create_tournament(
 
 @tournaments_router.get("/tournament", response_model=list[TournamentOut])
 async def list_tournaments(
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[TournamentOut]:
     return await tournaments.list_tournaments(limit)
 
@@ -318,8 +312,8 @@ async def get_tournament(tournament_id: UUID) -> TournamentDetailOut:
 async def get_tournament_games(
     tournament_id: UUID,
     status: schemas.GameStatus | None = None,
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> TournamentGamesOut:
     """A page of the tournament's pairings, in schedule order."""
     return await tournaments.tournament_games(tournament_id, status, limit, offset)
@@ -327,7 +321,7 @@ async def get_tournament_games(
 
 @tournaments_router.post("/tournament/{tournament_id}/cancel")
 async def cancel_tournament(
-    tournament_id: UUID, user: User = Depends(auth.require_user)
+    tournament_id: UUID, user: auth.CurrentUser
 ) -> dict[str, bool]:
     """Stop a running tournament (creator or admin only)."""
     await tournaments.cancel_tournament(user, tournament_id)
@@ -359,7 +353,7 @@ admin_router = APIRouter(tags=["Admin"])
 
 @admin_router.post("/admin/ratings/rebuild", response_model=RebuildRatingsOut)
 async def rebuild_ratings(
-    user: User = Depends(auth.require_user),
+    user: auth.CurrentUser,
 ) -> RebuildRatingsOut:
     """Forget every rating and replay all rated games in end order."""
     return RebuildRatingsOut(games=await ratings.rebuild_as(user))

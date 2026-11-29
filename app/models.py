@@ -1,19 +1,18 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, cast
+from typing import Annotated, ClassVar, cast
 from uuid import UUID, uuid4
 
 from beanie import Document, Indexed, Link
+from machineplay.schemas import GameStatus, HardwareInfo, SearchInfo, UciLine
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
-
-from machineplay.schemas import GameStatus, HardwareInfo, SearchInfo, UciLine
 
 from app import glicko2
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class UUIDDocument(Document):
@@ -51,7 +50,7 @@ class Engine(UUIDDocument):
 
     class Settings:
         # The unique key is on the link's target id, stored at "owner.$id".
-        indexes = [
+        indexes: ClassVar[list[str | IndexModel]] = [
             IndexModel([("owner.$id", ASCENDING), ("name", ASCENDING)], unique=True)
         ]
 
@@ -93,7 +92,7 @@ class EngineVersion(UUIDDocument):
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
-        indexes = [
+        indexes: ClassVar[list[str | IndexModel]] = [
             IndexModel(
                 [("engine.$id", ASCENDING), ("version", ASCENDING)], unique=True
             ),
@@ -195,7 +194,7 @@ class Game(UUIDDocument):
         # Side indexes cover the engine game stats, the runner one its game
         # lists, the status one the home page; tournament ones back the pairings,
         # status filters and results.
-        indexes = [
+        indexes: ClassVar[list[str | IndexModel]] = [
             "created_at",
             IndexModel([("status", ASCENDING), ("ended_at", DESCENDING)]),
             *(
@@ -294,7 +293,7 @@ class Tournament(UUIDDocument):
 
     class Settings:
         # (runner_id, status) backs resume-on-reconnect.
-        indexes = [
+        indexes: ClassVar[list[str | IndexModel]] = [
             "created_at",
             IndexModel([("runner_id", ASCENDING), ("status", ASCENDING)]),
         ]

@@ -7,9 +7,8 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
-from pydantic import BaseModel
-
 from machineplay.schemas import GameStatus
+from pydantic import BaseModel
 
 from app import games, ratings, registry
 from app.config import settings

@@ -10,10 +10,9 @@ import logging
 from typing import Any
 from uuid import UUID
 
+from machineplay.schemas import GameEndEvent, GameStatus
 from pydantic import BaseModel, Field
 from pymongo import UpdateOne
-
-from machineplay.schemas import GameEndEvent, GameStatus
 
 from app import glicko2, streaming
 from app.config import settings

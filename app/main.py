@@ -3,8 +3,8 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -12,7 +12,6 @@ from app import books, db, ratings, streaming
 from app.config import settings
 from app.exceptions import AppException
 from app.routes import router
-
 
 logging.basicConfig(
     level=logging.INFO,

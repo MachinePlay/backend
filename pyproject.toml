@@ -27,6 +27,7 @@ dev = [
     "pytest-asyncio>=1.3.0",
     "testcontainers[mongodb]>=4.14.2",
     "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.mypy]
@@ -54,3 +55,6 @@ skip_covered = false
 
 [tool.coverage.html]
 directory = "htmlcov"
+
+[tool.ruff.lint.isort]
+combine-as-imports = true

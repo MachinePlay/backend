@@ -13,7 +13,7 @@ import re
 import secrets
 from collections.abc import MutableMapping
 from datetime import timedelta
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -137,7 +137,9 @@ async def get_current_user(request: Request) -> User | None:
     return await _user_from_bearer(request)
 
 
-async def require_user(user: User | None = Depends(get_current_user)) -> User:
+async def require_user(
+    user: Annotated[User | None, Depends(get_current_user)],
+) -> User:
     if user is None:
         raise AuthError()
     return user
@@ -149,6 +151,10 @@ async def require_token_user(request: Request) -> User:
     if user is None:
         raise AuthError("missing or invalid bearer token")
     return user
+
+
+CurrentUser = Annotated[User, Depends(require_user)]
+TokenUser = Annotated[User, Depends(require_token_user)]
 
 
 async def user_from_basic(request: Request) -> User | None:

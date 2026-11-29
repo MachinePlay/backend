@@ -65,8 +65,10 @@ class Rating:
 
     def __repr__(self) -> str:
         c = type(self)
-        args = (c.__module__, c.__name__, self.mu, self.phi, self.sigma)
-        return "%s.%s(mu=%.3f, phi=%.3f, sigma=%.3f)" % args
+        return (
+            f"{c.__module__}.{c.__name__}"
+            f"(mu={self.mu:.3f}, phi={self.phi:.3f}, sigma={self.sigma:.3f})"
+        )
 
 
 class Glicko2:

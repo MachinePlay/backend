@@ -1,16 +1,18 @@
-# See https://pre-commit.com for more information
-# See https://pre-commit.com/hooks.html for more hooks
+# Install with `uv run pre-commit install`; the hooks run the project's pinned tools.
 
 repos:
-- repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: v0.15.12
-  hooks:
-    - id: ruff-check
-      args: [ --fix ]
-    - id: ruff-format
-
 - repo: local
   hooks:
+    - id: ruff-check
+      name: ruff check
+      entry: uv run ruff check --fix
+      language: system
+      types: [python]
+    - id: ruff-format
+      name: ruff format
+      entry: uv run ruff format
+      language: system
+      types: [python]
     - id: mypy
       name: mypy
       entry: uv run mypy .

@@ -1,4 +1,4 @@
-from datetime import timezone
+from datetime import UTC
 from typing import Any
 
 from beanie import init_beanie
@@ -23,7 +23,7 @@ async def connect() -> AsyncMongoClient[dict[str, Any]]:
     client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(
         settings.mongo_url,
         tz_aware=True,
-        tzinfo=timezone.utc,
+        tzinfo=UTC,
         uuidRepresentation="standard",
     )
     await init_beanie(

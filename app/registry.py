@@ -48,7 +48,7 @@ def _load_private_key() -> RSAPrivateKey:
         )
     key = serialization.load_pem_private_key(pem, password=None)
     if not isinstance(key, RSAPrivateKey):
-        raise RuntimeError("registry auth key must be an RSA private key")
+        raise TypeError("registry auth key must be an RSA private key")
     return key
 
 

@@ -16,27 +16,25 @@ from app.models import (
     User,
 )
 
+DOCUMENT_MODELS = [
+    Book,
+    Engine,
+    EngineVersion,
+    ApiToken,
+    Game,
+    Runner,
+    Tournament,
+    User,
+]
 
-async def connect() -> AsyncMongoClient[dict[str, Any]]:
+
+async def connect(
+    url: str = settings.mongo_url, db: str = settings.mongo_db
+) -> AsyncMongoClient[dict[str, Any]]:
     # Link fields need uuidRepresentation="standard": beanie encodes the UUID
     # _id itself, but pymongo encodes the one inside a Link's DBRef.
     client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(
-        settings.mongo_url,
-        tz_aware=True,
-        tzinfo=UTC,
-        uuidRepresentation="standard",
+        url, tz_aware=True, tzinfo=UTC, uuidRepresentation="standard"
     )
-    await init_beanie(
-        database=client[settings.mongo_db],
-        document_models=[
-            Book,
-            Engine,
-            EngineVersion,
-            ApiToken,
-            Game,
-            Runner,
-            Tournament,
-            User,
-        ],
-    )
+    await init_beanie(database=client[db], document_models=DOCUMENT_MODELS)
     return client

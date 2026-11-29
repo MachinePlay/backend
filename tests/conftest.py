@@ -1,23 +1,13 @@
 from collections.abc import AsyncIterator, Iterator
-from datetime import UTC
 from typing import Any
 
 import pytest
-from beanie import init_beanie
 from pymongo import AsyncMongoClient
 from testcontainers.mongodb import MongoDbContainer
 
-from app import books
-from app.models import (
-    ApiToken,
-    Book,
-    Engine,
-    EngineVersion,
-    Game,
-    Runner,
-    Tournament,
-    User,
-)
+from app import books, db
+
+TEST_DB = "machineplay_test"
 
 
 @pytest.fixture(scope="session")
@@ -30,35 +20,19 @@ def mongo_container() -> Iterator[MongoDbContainer]:
 async def mongo_client(
     mongo_container: MongoDbContainer,
 ) -> AsyncIterator[AsyncMongoClient[dict[str, Any]]]:
-    url = mongo_container.get_connection_url()
-    client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(
-        url, tz_aware=True, tzinfo=UTC, uuidRepresentation="standard"
-    )
-    await init_beanie(
-        database=client["machineplay_test"],
-        document_models=[
-            Book,
-            Engine,
-            EngineVersion,
-            ApiToken,
-            Game,
-            Runner,
-            Tournament,
-            User,
-        ],
-    )
+    client = await db.connect(mongo_container.get_connection_url(), TEST_DB)
     try:
         yield client
     finally:
-        await client.drop_database("machineplay_test")
+        await client.drop_database(TEST_DB)
         await client.close()
 
 
 @pytest.fixture(autouse=True)
 async def clean_db(mongo_client: AsyncMongoClient[dict[str, Any]]) -> None:
-    db = mongo_client["machineplay_test"]
-    for name in await db.list_collection_names():
-        await db[name].delete_many({})
+    database = mongo_client[TEST_DB]
+    for name in await database.list_collection_names():
+        await database[name].delete_many({})
     # Books are shipped data; reseed them as startup does.
     await books.seed()
 

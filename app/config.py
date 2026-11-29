@@ -1,7 +1,10 @@
 from pathlib import Path
+from typing import Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEV_SECRET_KEY = "dev-insecure-change-me"
 
 
 class Settings(BaseSettings):
@@ -28,8 +31,8 @@ class Settings(BaseSettings):
     mongo_url: str = "mongodb://localhost:27017"
     mongo_db: str = "machineplay"
 
-    # Signs session cookies. MUST be overridden in production.
-    secret_key: str = "dev-insecure-change-me"
+    # Signs session cookies.
+    secret_key: str = DEV_SECRET_KEY
     cookie_secure: bool = False
 
     github_client_id: str = ""
@@ -40,6 +43,12 @@ class Settings(BaseSettings):
     # Credentialed CORS needs explicit origins, never "*". The env var is a
     # JSON array.
     cors_origins: list[str] = ["http://localhost:5173", "https://machineplay.org"]
+
+    @model_validator(mode="after")
+    def _require_secret_key_in_prod(self) -> Self:
+        if self.cookie_secure and self.secret_key == DEV_SECRET_KEY:
+            raise ValueError("SECRET_KEY must be set when COOKIE_SECURE is on")
+        return self
 
 
 settings = Settings()

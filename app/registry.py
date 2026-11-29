@@ -82,7 +82,7 @@ def _load_cert_x5c() -> str | None:
 
 
 @lru_cache(maxsize=1)
-def _signer() -> tuple[RSAPrivateKey, str, str | None]:
+def signer() -> tuple[RSAPrivateKey, str, str | None]:
     key = _load_private_key()
     return key, _libtrust_kid(key), _load_cert_x5c()
 
@@ -168,7 +168,7 @@ async def delete_manifest(repository: str, digest: str) -> None:
 
 def make_token(subject: str, granted: list[Access]) -> tuple[str, int]:
     """Returns (jwt, ttl)."""
-    key, kid, x5c = _signer()
+    key, kid, x5c = signer()
     now = int(time.time())
     ttl = settings.registry_token_ttl
     claims = {

@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import books, db, ratings, streaming
+from app import books, db, ratings, registry, streaming
 from app.config import settings
 from app.exceptions import AppException
 from app.routes import router
@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    # A bad key should fail the deploy, not the first `docker push`. Dev runs an
+    # open registry with no key.
+    if settings.cookie_secure:
+        registry.signer()
     client = await db.connect()
     await books.seed()
     await streaming.abort_orphan_games()

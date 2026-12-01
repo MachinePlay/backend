@@ -3,18 +3,16 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
-from beanie import Link
-from beanie.operators import In
+from beanie.operators import In, Or
 from machineplay.schemas import GameStatus
-from pydantic import BaseModel
 
-from app.documents import ref_field, ref_id, utcnow
+from app.documents import ref_field, utcnow
 from app.engines.models import Engine, EngineVersion
 from app.engines.schemas import EngineDetailOut, EngineOut, EngineVersionOut
 from app.games import queries as game_queries
 from app.games.models import Game
 from app.ratings import service as ratings
-from app.ratings.models import Rating, RatingCategory, RatingChange
+from app.ratings.models import Rating, RatingCategory
 
 
 class _VersionSummary(NamedTuple):
@@ -136,14 +134,6 @@ async def _game_stats(engine_ids: list[UUID]) -> dict[UUID, _GameStats]:
 WEEK = timedelta(days=7)
 
 
-class _RatedGame(BaseModel):
-    white_version: Link[EngineVersion]
-    black_version: Link[EngineVersion]
-    white_rating: RatingChange | None = None
-    black_rating: RatingChange | None = None
-    tc: str
-
-
 async def _week_deltas(
     version_ids: list[UUID],
 ) -> dict[UUID, dict[RatingCategory, float]]:
@@ -158,21 +148,54 @@ async def _week_deltas(
                 "rated_at": {"$ne": None},
                 "status": GameStatus.ENDED,
                 "ended_at": {"$gte": utcnow() - WEEK},
-            }
+            },
+            Or(
+                In(ref_field(Game.white_version), version_ids),
+                In(ref_field(Game.black_version), version_ids),
+            ),
         )
-        .project(_RatedGame)
+        .aggregate(
+            [
+                {
+                    "$project": {
+                        "tc": 1,
+                        "sides": [
+                            {
+                                "version": f"${side}_version.$id",
+                                "rating": f"${side}_rating",
+                            }
+                            for side in ("white", "black")
+                        ],
+                    }
+                },
+                {"$unwind": "$sides"},
+                {
+                    "$match": {
+                        "sides.version": {"$in": version_ids},
+                        "sides.rating": {"$ne": None},
+                    }
+                },
+                {
+                    "$group": {
+                        "_id": {"version": "$sides.version", "tc": "$tc"},
+                        "delta": {
+                            "$sum": {
+                                "$subtract": [
+                                    "$sides.rating.after",
+                                    "$sides.rating.before",
+                                ]
+                            }
+                        },
+                    }
+                },
+            ]
+        )
         .to_list()
     )
-    wanted = set(version_ids)
     out: dict[UUID, dict[RatingCategory, float]] = defaultdict(dict)
-    for g in rows:
-        cat = ratings.category(g.tc)
-        for vid, change in (
-            (ref_id(g.white_version), g.white_rating),
-            (ref_id(g.black_version), g.black_rating),
-        ):
-            if vid in wanted and change is not None:
-                out[vid][cat] = out[vid].get(cat, 0.0) + change.after - change.before
+    for row in rows:
+        deltas, cat = out[row["_id"]["version"]], ratings.category(row["_id"]["tc"])
+        deltas[cat] = deltas.get(cat, 0.0) + row["delta"]
     return out
 
 

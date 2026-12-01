@@ -605,3 +605,44 @@ async def test_engine_stats_count_finished_games_from_both_sides() -> None:
     assert stats["week_delta"] == {"blitz": 20.0}
     assert detail["games_played"] == 4
     assert len(detail["versions"]) == 1
+
+
+async def test_week_delta_sums_the_latest_versions_changes_per_category() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    a = await _engine_with_version(alice, "a")
+    b = await _engine_with_version(alice, "b", digest="sha256:bbb")
+    va, vb = await _only_version(a), await _only_version(b)
+    old_va = uuid4()
+
+    async def rated(
+        white: UUID, black: UUID, tc: str, white_delta: float, black_delta: float
+    ) -> None:
+        g = _game(a, b, GameStatus.ENDED)
+        g.rated, g.rated_at, g.ended_at, g.tc = True, utcnow(), utcnow(), tc
+        g.white_version = EngineVersion.link_from_id(white)
+        g.black_version = EngineVersion.link_from_id(black)
+        g.white_rating = RatingChange(before=1500, after=1500 + white_delta)
+        g.black_rating = RatingChange(before=1500, after=1500 + black_delta)
+        await g.insert()
+
+    await rated(va.id, vb.id, "180+2", 20, -10)
+    await rated(vb.id, va.id, "120+1", 4, -8)
+    await rated(vb.id, va.id, "10+0.1", -3, 3)
+    await rated(old_va, vb.id, "180+2", 100, -1)
+    await rated(old_va, uuid4(), "180+2", 100, 100)
+    # Rated with no change, as when the opponent's version was deleted.
+    unchanged = _game(a, b, GameStatus.ENDED, tc="900+10")
+    unchanged.rated, unchanged.rated_at, unchanged.ended_at = True, utcnow(), utcnow()
+    unchanged.white_version = EngineVersion.link_from_id(va.id)
+    await unchanged.insert()
+
+    async with _client() as client:
+        body = (await client.get("/engine")).json()
+        detail = (await client.get("/user/alice/a")).json()
+
+    deltas = {e["name"]: e["week_delta"] for e in body}
+    assert deltas == {
+        "a": {"blitz": 12.0, "bullet": 3.0},
+        "b": {"blitz": -7.0, "bullet": -3.0},
+    }
+    assert detail["week_delta"] == deltas["a"]

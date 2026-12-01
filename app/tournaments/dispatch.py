@@ -6,7 +6,7 @@ from machineplay.schemas import GameEndEvent, GameStatus
 
 from app.documents import ref_field, utcnow
 from app.engines.models import EngineVersion
-from app.exceptions import NotFoundError, RunnerBusyError
+from app.exceptions import RunnerUnavailableError
 from app.games import service as games
 from app.games.models import Game
 from app.runners import connections
@@ -67,7 +67,7 @@ async def _dispatch_pending(conn: RunnerConnection, tour: Tournament) -> None:
                 continue
             try:
                 await games.schedule_game(doc, conn, wv, bv)
-            except (RunnerBusyError, NotFoundError):
+            except RunnerUnavailableError:
                 # The next finish or reconnect picks up from here.
                 return
 

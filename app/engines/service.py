@@ -1,7 +1,6 @@
 """Registering pushed images, editing and deletion."""
 
 import logging
-import re
 from uuid import UUID
 
 from beanie.operators import And, In, Or
@@ -16,53 +15,13 @@ from app.engines.schemas import (
     EngineUpdateRequest,
     EngineVersionUpdateRequest,
 )
-from app.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.exceptions import ConflictError, ForbiddenError, InvalidError, NotFoundError
 from app.games import queries as game_queries
 from app.games.models import Game
 from app.registry import service as registry
 from app.users.models import User
 
 logger = logging.getLogger(__name__)
-
-
-# Engine names live in URLs and docker repository paths.
-ENGINE_NAME_RE = re.compile(r"^[a-z0-9](?:[._-]?[a-z0-9]){0,63}$")
-
-# `+`/`#` allowed for "c++" and "c#".
-TAG_RE = re.compile(r"^[a-z0-9+#](?:[._-]?[a-z0-9+#]){0,23}$")
-MAX_TAGS = 10
-
-ENGINE_NAME_ERROR = (
-    "engine name must be 1-64 characters: a-z, 0-9 and single "
-    "interior separators (. _ -)"
-)
-
-# Docker's tag grammar, capped at 64 chars. `machineplay upload` checks the same.
-ENGINE_VERSION_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
-
-ENGINE_VERSION_ERROR = (
-    "version must be 1-64 characters of letters, digits, '.', '_' and '-', "
-    "starting with a letter, digit or '_'"
-)
-
-
-def normalize_tags(raw: list[str]) -> list[str]:
-    """Lowercase, drop blanks, de-duplicate (keeping order) and validate."""
-    tags: list[str] = []
-    for entry in raw:
-        tag = entry.strip().lower()
-        if not tag:
-            continue
-        if not TAG_RE.fullmatch(tag):
-            raise ConflictError(
-                f"invalid tag {tag!r}: tags are 1-24 characters of a-z, 0-9, "
-                "+ and #, with single interior separators (. _ -)"
-            )
-        if tag not in tags:
-            tags.append(tag)
-    if len(tags) > MAX_TAGS:
-        raise ConflictError(f"at most {MAX_TAGS} tags per engine")
-    return tags
 
 
 async def by_name(owner: User, name: str) -> Engine:
@@ -98,11 +57,11 @@ async def resolve_version(engine: Engine, version_id: UUID | None) -> EngineVers
     if version_id is None:
         version = await _latest_version(engine.id)
         if version is None:
-            raise NotFoundError(f"engine {engine.name!r} has no uploaded image to play")
+            raise InvalidError(f"engine {engine.name!r} has no uploaded image to play")
         return version
     version = await EngineVersion.get(version_id)
     if version is None or ref_id(version.engine) != engine.id:
-        raise NotFoundError(f"engine {engine.name!r} has no such version")
+        raise InvalidError(f"engine {engine.name!r} has no such version")
     return version
 
 
@@ -112,9 +71,7 @@ async def edit_engine(user: User, engine: Engine, patch: EngineUpdateRequest) ->
     _require_owner(user, engine, "edit an engine")
 
     if patch.name is not None:
-        name = patch.name.strip().lower()
-        if not ENGINE_NAME_RE.fullmatch(name):
-            raise ConflictError(ENGINE_NAME_ERROR)
+        name = patch.name
         if name != engine.name:
             clash = await Engine.find_one(
                 ref_field(Engine.owner) == ref_id(engine.owner), Engine.name == name
@@ -123,9 +80,9 @@ async def edit_engine(user: User, engine: Engine, patch: EngineUpdateRequest) ->
                 raise ConflictError(f"{engine.owner_login}/{name} already exists")
             engine.name = name
     if patch.description is not None:
-        engine.description = patch.description.strip()
+        engine.description = patch.description
     if patch.tags is not None:
-        engine.tags = normalize_tags(patch.tags)
+        engine.tags = patch.tags
 
     await engine.save()
     logger.info("edited engine %s/%s id=%s", engine.owner_login, engine.name, engine.id)
@@ -139,9 +96,7 @@ async def edit_version(
     version = await version_by_id(engine, version_id)
 
     if patch.version is not None:
-        label = patch.version.strip()
-        if not ENGINE_VERSION_RE.fullmatch(label):
-            raise ConflictError(ENGINE_VERSION_ERROR)
+        label = patch.version
         if label != version.version:
             clash = await EngineVersion.find_one(
                 ref_field(EngineVersion.engine) == engine.id,
@@ -282,22 +237,16 @@ async def register_version(
     user: User, payload: EngineRegisterRequest
 ) -> EngineRegisterResponse:
     """Record a version the CLI pushed, creating the Engine on first upload."""
-    name = payload.name.strip().lower()
-    version = payload.version.strip()
-    repository = payload.repository.strip().lower()
-    digest = payload.digest.strip()
-    if not (name and version and repository and digest):
-        raise ConflictError("name, version, repository and digest are required")
-    if not ENGINE_NAME_RE.fullmatch(name):
-        raise ConflictError(ENGINE_NAME_ERROR)
-    if not ENGINE_VERSION_RE.fullmatch(version):
-        raise ConflictError(ENGINE_VERSION_ERROR)
+    name = payload.name
+    version = payload.version
+    repository = payload.repository
+    digest = payload.digest
 
     # The registry already limits push to the user's namespace; this stops a
     # user registering someone else's image.
     namespace = user.login.lower()
     if repository.split("/", 1)[0] != namespace:
-        raise ConflictError(f"repository must be namespaced under {namespace!r}")
+        raise InvalidError(f"repository must be namespaced under {namespace!r}")
 
     engine = await Engine.find_one(
         ref_field(Engine.owner) == user.id, Engine.name == name

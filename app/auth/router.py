@@ -13,6 +13,7 @@ from app.auth.schemas import (
     RegisterRequest,
     TokenOut,
 )
+from app.exceptions import ConflictError, InvalidError
 from app.users import service as users
 from app.users.models import User
 from app.users.schemas import UserOut
@@ -41,8 +42,11 @@ async def pending_signup(request: Request) -> PendingSignupOut:
 @router.get("/auth/handle/{login}", response_model=HandleCheckOut)
 async def check_handle(login: str) -> HandleCheckOut:
     """Whether a handle is free to register, for the /register page."""
-    reason = await users.handle_problem(login.strip().lower())
-    return HandleCheckOut(available=reason is None, reason=reason)
+    try:
+        await users.require_free_handle(login.strip().lower())
+    except (InvalidError, ConflictError) as problem:
+        return HandleCheckOut(available=False, reason=problem.message)
+    return HandleCheckOut(available=True)
 
 
 @router.post("/auth/register", response_model=UserOut)

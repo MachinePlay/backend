@@ -13,7 +13,7 @@ from app.users.models import User
 class Engine(UUIDDocument):
     name: str
     description: str = ""
-    # Free-form keywords ("python", "mcts"), normalized in service.py.
+    # Free-form keywords ("python", "mcts"), normalized in schemas.py.
     tags: list[str] = Field(default_factory=list)
     # owner_login is denormalized for display.
     owner: Link[User]

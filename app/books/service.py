@@ -15,7 +15,7 @@ import chess
 import chess.polyglot
 
 from app.books.models import Book
-from app.exceptions import NotFoundError
+from app.exceptions import InvalidError
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ async def seed() -> None:
 async def get(slug: str) -> Book:
     doc = await Book.find_one(Book.slug == slug)
     if doc is None:
-        raise NotFoundError(f"unknown opening book {slug!r}")
+        raise InvalidError(f"unknown opening book {slug!r}")
     return doc
 
 

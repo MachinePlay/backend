@@ -4,13 +4,15 @@ from typing import Self
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.fields import TimeControl
+
 DEV_SECRET_KEY = "dev-insecure-change-me"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    tc: str = Field(default="30+0.3", validation_alias="MACHINEPLAY_TC")
+    tc: TimeControl = Field(default="30+0.3", validation_alias="MACHINEPLAY_TC")
 
     # `registry_host` is the public hostname engines are tagged with, and the
     # token `aud`. `registry_issuer` must match the registry's

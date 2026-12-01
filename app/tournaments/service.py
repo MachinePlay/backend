@@ -15,7 +15,7 @@ from app.books import service as books
 from app.documents import ref_field, ref_id, utcnow
 from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
-from app.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.exceptions import ConflictError, ForbiddenError, InvalidError
 from app.games import service as games
 from app.games.models import Game
 from app.runners import connections
@@ -35,31 +35,8 @@ from app.users.models import User
 
 logger = logging.getLogger(__name__)
 
-# Capped on total games, since round-robin pairings grow quadratically. A
-# finished game doc runs to ~30KB, and past ~2000 games elo error bars
-# (~±13) stop shrinking usefully.
-MAX_GAMES_PER_TOURNAMENT = 2000
-
 
 async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tournament:
-    name = payload.name.strip()
-    if not name:
-        raise ConflictError("tournament name is required")
-    if not games.TC_RE.fullmatch(payload.tc):
-        raise ConflictError("invalid time control (expected 'base+inc')")
-    if payload.games_per_pairing < 1:
-        raise ConflictError("games_per_pairing must be at least 1")
-
-    n = len(payload.entries)
-    if n < 2:
-        raise ConflictError("a tournament needs at least 2 participants")
-
-    head: int | None = None
-    if payload.format == TournamentFormat.GAUNTLET:
-        head = payload.gauntlet_head_index
-        if head is None or not 0 <= head < n:
-            raise ConflictError("a gauntlet needs a head chosen among the participants")
-
     runner = connections.get_online(payload.runner_id)
     book = await books.resolve(payload.book)
     book_seed = random.randrange(2**31)
@@ -73,10 +50,10 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
     for entry in payload.entries:
         engine = await Engine.get(entry.engine_id)
         if engine is None:
-            raise NotFoundError(f"engine {entry.engine_id} not found")
+            raise InvalidError(f"engine {entry.engine_id} not found")
         version = await engines.resolve_version(engine, entry.version_id)
         if (engine.id, version.id) in seen:
-            raise ConflictError(
+            raise InvalidError(
                 f"{engine.name!r} {version.version!r} is entered more than once"
             )
         seen.add((engine.id, version.id))
@@ -91,21 +68,17 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
             )
         )
 
+    n = len(participants)
+    head: int | None = None
     if payload.format == TournamentFormat.GAUNTLET:
+        head = payload.gauntlet_head_index
         assert head is not None
         order = gauntlet_order(n, head, payload.games_per_pairing)
     else:
         order = round_robin_order(n, payload.games_per_pairing)
 
-    if len(order) > MAX_GAMES_PER_TOURNAMENT:
-        raise ConflictError(
-            f"{len(order)} games is over the {MAX_GAMES_PER_TOURNAMENT} per "
-            f"tournament limit ({len(order) // payload.games_per_pairing} "
-            f"pairings x {payload.games_per_pairing} games)"
-        )
-
     tour = Tournament(
-        name=name,
+        name=payload.name,
         creator=user,
         created_by=user.login,
         runner=Runner.link_from_id(runner.runner_id),

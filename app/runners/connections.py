@@ -7,7 +7,7 @@ from uuid import UUID
 
 from machineplay import schemas
 
-from app.exceptions import NotFoundError
+from app.exceptions import RunnerUnavailableError
 from app.runners.schemas import RunnerLiveEvent
 
 logger = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ def get_online(runner_id: UUID) -> RunnerConnection:
     try:
         return _online[runner_id]
     except KeyError:
-        raise NotFoundError(
+        raise RunnerUnavailableError(
             "runner is not online", details={"runner_id": str(runner_id)}
         )
 

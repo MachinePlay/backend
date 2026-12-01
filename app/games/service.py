@@ -3,7 +3,6 @@ can insert games up front and dispatch them as runner slots free up."""
 
 import logging
 import random
-import re
 from uuid import UUID
 
 from machineplay import schemas
@@ -12,7 +11,12 @@ from app.books import service as books
 from app.documents import ref_id
 from app.engines.models import Engine, EngineVersion
 from app.engines.service import resolve_version
-from app.exceptions import ConflictError, ForbiddenError, NotFoundError, RunnerBusyError
+from app.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    InvalidError,
+    RunnerUnavailableError,
+)
 from app.games import queries as game_queries
 from app.games.models import Game
 from app.games.schemas import StartGameRequest, StartGameResponse
@@ -24,9 +28,6 @@ from app.tournaments.models import Tournament
 from app.users.models import User
 
 logger = logging.getLogger(__name__)
-
-# Time control "base+inc" in seconds, e.g. "30+0.3" or "60".
-TC_RE = re.compile(r"^\d+(\.\d+)?(\+\d+(\.\d+)?)?$")
 
 
 def build_game(
@@ -45,8 +46,6 @@ def build_game(
 ) -> Game:
     """An unsaved PENDING Game, so a tournament can insert its schedule in one
     batch."""
-    if not TC_RE.fullmatch(tc):
-        raise ConflictError(f"invalid time control {tc!r} (expected 'base+inc')")
     return Game(
         white=white,
         black=black,
@@ -125,12 +124,13 @@ async def schedule_game(
     schedulers can't oversubscribe a runner.
     """
     if runner.is_full():
-        raise RunnerBusyError(
+        raise RunnerUnavailableError(
+            "runner is at capacity",
             details={
                 "runner_id": str(runner.runner_id),
                 "active_games": runner.active_games,
                 "max_games": runner.max_games,
-            }
+            },
         )
     runner.track_game(doc.id)
     streams.game_registry.register_game(doc.id)
@@ -148,7 +148,7 @@ async def schedule_game(
     if not connections.is_current(runner):
         runner.untrack_game(doc.id)
         streams.game_registry.unregister(doc.id)
-        raise NotFoundError(
+        raise RunnerUnavailableError(
             "runner went offline", details={"runner_id": str(runner.runner_id)}
         )
 
@@ -166,7 +166,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
     white = await Engine.get(payload.white_engine_id)
     black = await Engine.get(payload.black_engine_id)
     if white is None or black is None:
-        raise NotFoundError("engine not found")
+        raise InvalidError("engine not found")
 
     white_version = await resolve_version(white, payload.white_version_id)
     black_version = await resolve_version(black, payload.black_version_id)

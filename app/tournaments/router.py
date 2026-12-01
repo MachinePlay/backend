@@ -7,6 +7,7 @@ from machineplay import schemas
 from app.auth.dependencies import CurrentUser
 from app.tournaments import queries as tournament_queries, service as tournaments
 from app.tournaments.schemas import (
+    MAX_GAMES_PER_TOURNAMENT,
     TournamentCreateRequest,
     TournamentDetailOut,
     TournamentGamesOut,
@@ -43,7 +44,7 @@ async def get_tournament_games(
     tournament_id: UUID,
     status: schemas.GameStatus | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=MAX_GAMES_PER_TOURNAMENT)] = 0,
 ) -> TournamentGamesOut:
     """A page of the tournament's pairings, in schedule order."""
     return await tournament_queries.tournament_games(

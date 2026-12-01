@@ -1,14 +1,21 @@
 from datetime import datetime
+from typing import Annotated, Self
 from uuid import UUID
 
 from machineplay.schemas import GameStatus
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.books import service as books
 from app.config import settings
+from app.fields import TimeControl, stripped
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
 from app.tournaments.models import TournamentFormat, TournamentStatus
+
+# Capped on total games, since round-robin pairings grow quadratically. A
+# finished game doc runs to ~30KB, and past ~2000 games elo error bars
+# (~±13) stop shrinking usefully.
+MAX_GAMES_PER_TOURNAMENT = 2000
 
 
 class TournamentEntry(BaseModel):
@@ -18,19 +25,43 @@ class TournamentEntry(BaseModel):
 
 
 class TournamentCreateRequest(BaseModel):
-    name: str
+    name: Annotated[str, stripped(min_length=1, max_length=100)]
     format: TournamentFormat
     rated: bool = True
     # Distinct (engine, version) pairs: one engine may enter at two versions.
     entries: list[TournamentEntry]
     # GAUNTLET only: index into `entries` of the head participant.
     gauntlet_head_index: int | None = None
-    games_per_pairing: int = 2
+    games_per_pairing: int = Field(default=2, ge=1)
     # Must be online.
     runner_id: UUID
-    tc: str = Field(default_factory=lambda: settings.tc)
+    tc: TimeControl = Field(default_factory=lambda: settings.tc)
     # Book slug; "none" plays from the initial position.
     book: str = books.DEFAULT_SLUG
+
+    @model_validator(mode="after")
+    def _check_pairings(self) -> Self:
+        n = len(self.entries)
+        if n < 2:
+            raise ValueError("a tournament needs at least 2 participants")
+
+        pairings = n * (n - 1) // 2
+        if self.format == TournamentFormat.GAUNTLET:
+            pairings = n - 1
+            head = self.gauntlet_head_index
+            if head is None or not 0 <= head < n:
+                raise ValueError(
+                    "a gauntlet needs a head chosen among the participants"
+                )
+
+        total = pairings * self.games_per_pairing
+        if total > MAX_GAMES_PER_TOURNAMENT:
+            raise ValueError(
+                f"{total} games is over the {MAX_GAMES_PER_TOURNAMENT} per "
+                f"tournament limit ({pairings} pairings x "
+                f"{self.games_per_pairing} games)"
+            )
+        return self
 
 
 class TournamentParticipantOut(BaseModel):

@@ -40,10 +40,15 @@ machineplay's own `.env.example`.
 has whichever of these it needs:
 
 - `models.py`: Beanie documents and their embedded models.
-- `schemas.py`: request and response bodies.
+- `schemas.py`: request and response bodies, including the rules for each field.
 - `queries.py`: reads only.
 - `service.py`, or files named for what they do: everything else.
 - `router.py`: HTTP routes, no logic. `app/main.py` includes each router.
+
+Every error response has the shape of `ErrorOut` (`app/errors.py`). Raise an
+exception from `app/exceptions.py`: `InvalidError` (422) when the request itself
+is wrong, `NotFoundError` (404) only for what the URL names, `ConflictError`
+(409) when the request clashes with existing state.
 
 To keep imports from going in circles, `__init__.py` stays empty, models import
 only other models, and queries never import a service that imports queries.

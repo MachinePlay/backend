@@ -1,9 +1,11 @@
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
 from machineplay.schemas import HardwareInfo, Telemetry
 from pydantic import BaseModel
 
+from app.fields import Description, stripped
 from app.games.schemas import GameOut
 
 
@@ -40,5 +42,5 @@ class RunnerLiveEvent(BaseModel):
 
 class RunnerUpdateRequest(BaseModel):
     # Omitted fields are left unchanged.
-    name: str | None = None
-    description: str | None = None
+    name: Annotated[str, stripped(min_length=1, max_length=64)] | None = None
+    description: Description | None = None

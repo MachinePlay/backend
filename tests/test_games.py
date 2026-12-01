@@ -56,7 +56,7 @@ async def test_start_game_rejects_foreign_version() -> None:
                 "white_version_id": str(other_version.id),
             },
         )
-    assert resp.status_code == 404
+    assert resp.status_code == 422
     assert "no such version" in resp.json()["error"]["message"]
 
 
@@ -77,7 +77,7 @@ async def test_start_game_resolves_versions_before_runner() -> None:
             },
         )
     # Versions resolved fine; the request dies on the (nonexistent) runner.
-    assert resp.status_code == 404
+    assert resp.status_code == 503
     assert "runner" in resp.json()["error"]["message"]
 
 
@@ -200,7 +200,7 @@ async def test_start_game_rejects_bad_tc() -> None:
                     "tc": "banana",
                 },
             )
-        assert resp.status_code == 409
+        assert resp.status_code == 422
         assert await Game.find_all().count() == 0
     finally:
         connections.mark_offline(conn)

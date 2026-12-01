@@ -5,13 +5,14 @@ import chess
 import pytest
 from bson import DBRef
 from machineplay.schemas import GameEndEvent, GameStatus
+from pydantic import ValidationError
 
 from app.books import service as books
 from app.books.models import Book
 from app.documents import ref_field, ref_id, utcnow
 from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
-from app.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.exceptions import ForbiddenError, InvalidError
 from app.games.models import Game
 from app.runners import connections
 from app.runners.models import Runner
@@ -172,7 +173,7 @@ async def test_gauntlet_requires_head_among_participants() -> None:
     engines = [await _engine(user, n) for n in ("a", "b")]
     conn = await _online_runner(user, max_games=1)
     try:
-        with pytest.raises(ConflictError):
+        with pytest.raises(ValidationError):
             await tournaments.create_tournament(
                 user,
                 TournamentCreateRequest(
@@ -256,7 +257,7 @@ async def test_rejects_exact_duplicate_participant() -> None:
     assert v1 is not None
     conn = await _online_runner(user, max_games=2)
     try:
-        with pytest.raises(ConflictError):
+        with pytest.raises(InvalidError):
             await tournaments.create_tournament(
                 user,
                 TournamentCreateRequest(
@@ -595,7 +596,7 @@ async def test_rejects_more_games_than_the_tournament_cap() -> None:
     try:
         # 6 pairings * 400 games = 2400, over the 2000 cap — even though no
         # single pairing plays an outrageous number.
-        with pytest.raises(ConflictError) as exc:
+        with pytest.raises(ValidationError) as exc:
             await tournaments.create_tournament(
                 user,
                 TournamentCreateRequest(
@@ -826,7 +827,7 @@ async def test_create_rejects_unknown_book() -> None:
     engines = [await _engine(user, n) for n in ("a", "b")]
     conn = await _online_runner(user, max_games=1)
     try:
-        with pytest.raises(NotFoundError):
+        with pytest.raises(InvalidError):
             await tournaments.create_tournament(
                 user,
                 TournamentCreateRequest(

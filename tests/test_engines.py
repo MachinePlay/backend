@@ -135,18 +135,18 @@ async def test_edit_engine_rejects_bad_name_tags_and_clashes() -> None:
         # more tags than the cap.
         assert (
             await client.patch("/user/alice/sf", json={"name": "Not A Slug"})
-        ).status_code == 409
+        ).status_code == 422
         assert (
             await client.patch("/user/alice/sf", json={"name": "lc0"})
         ).status_code == 409
         assert (
             await client.patch("/user/alice/sf", json={"tags": ["not a tag"]})
-        ).status_code == 409
+        ).status_code == 422
         assert (
             await client.patch(
                 "/user/alice/sf", json={"tags": [f"t{i}" for i in range(11)]}
             )
-        ).status_code == 409
+        ).status_code == 422
 
     assert (await Engine.find_one(Engine.name == "sf")) is not None
 
@@ -321,8 +321,8 @@ async def test_rename_version_rejects_bad_labels_and_clashes() -> None:
 
         # Not tag-shaped (leading separator, a space), and a label this engine's
         # other version already uses.
-        assert await rename(v1.id, "-nope") == 409
-        assert await rename(v1.id, "v 1") == 409
+        assert await rename(v1.id, "-nope") == 422
+        assert await rename(v1.id, "v 1") == 422
         assert await rename(v1.id, "v2") == 409
         assert await rename(v1.id, "x" * 65) == 422
         # A version of a different engine, and one that exists nowhere: the URL
@@ -471,7 +471,7 @@ async def test_register_version_rejects_a_label_that_is_not_tag_shaped() -> None
         "name": "sf",
         "version": "release 1",
         "repository": "alice/sf",
-        "digest": "sha256:aaa",
+        "digest": "sha256:" + "a" * 64,
     }
 
     async with _client() as client:
@@ -480,7 +480,7 @@ async def test_register_version_rejects_a_label_that_is_not_tag_shaped() -> None
             "/engine/register", json={**body, "version": "release-1"}, headers=headers
         )
 
-    assert rejected.status_code == 409
+    assert rejected.status_code == 422
     assert accepted.status_code == 200
 
 

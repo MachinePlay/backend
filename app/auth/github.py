@@ -15,9 +15,9 @@ import httpx
 
 from app.auth.schemas import PendingSignupOut
 from app.config import settings
-from app.exceptions import AppException, AuthError, ConflictError
+from app.exceptions import AppException, AuthError
 from app.users.models import User
-from app.users.service import handle_problem
+from app.users.service import require_free_handle
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +126,7 @@ async def register(session: Session, requested_login: str) -> User:
     user = await User.find_one(User.github_id == pending["github_id"])
     if user is None:
         login = requested_login.strip().lower()
-        problem = await handle_problem(login)
-        if problem is not None:
-            raise ConflictError(problem)
+        await require_free_handle(login)
         user = User(
             github_id=pending["github_id"],
             login=login,

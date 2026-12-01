@@ -1,6 +1,6 @@
 import re
 
-from app.exceptions import NotFoundError
+from app.exceptions import ConflictError, InvalidError, NotFoundError
 from app.users.models import User
 
 # Handles are the registry namespace and the profile URL at the frontend root,
@@ -48,15 +48,14 @@ async def by_login(login: str) -> User:
     return user
 
 
-async def handle_problem(login: str) -> str | None:
-    """Why `login` (already lowercased) can't be registered, or None."""
+async def require_free_handle(login: str) -> None:
+    """Raise unless `login` (already lowercased) can be registered."""
     if not HANDLE_RE.fullmatch(login):
-        return (
+        raise InvalidError(
             "handle must be 1-32 characters: a-z, 0-9 and single hyphens, "
             "starting and ending with a letter or digit"
         )
     if login in RESERVED_HANDLES:
-        return f"handle {login!r} is reserved"
+        raise ConflictError(f"handle {login!r} is reserved")
     if await find_by_login(login) is not None:
-        return f"handle {login!r} is already taken"
-    return None
+        raise ConflictError(f"handle {login!r} is already taken")

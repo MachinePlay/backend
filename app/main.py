@@ -2,19 +2,17 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import db
+from app import db, errors
 from app.auth.router import router as auth_router
 from app.books import service as books
 from app.books.router import router as books_router
 from app.config import settings
 from app.engines.router import router as engines_router
-from app.exceptions import AppException
 from app.games.router import router as games_router
 from app.ratings import service as ratings
 from app.ratings.router import router as ratings_router
@@ -129,7 +127,11 @@ app = FastAPI(
     openapi_tags=TAGS_METADATA,
     lifespan=lifespan,
     generate_unique_id_function=_operation_id,
+    # Also drops FastAPI's `HTTPValidationError` from the schema.
+    responses={"default": {"model": errors.ErrorOut, "description": "Error"}},
 )
+
+errors.install(app)
 
 app.add_middleware(
     CORSMiddleware,
@@ -147,21 +149,6 @@ app.add_middleware(
     same_site="lax",
     https_only=settings.cookie_secure,
 )
-
-
-@app.exception_handler(AppException)
-async def app_error_handler(request: Request, exc: AppException) -> JSONResponse:
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={
-            "error": {
-                "code": exc.code,
-                "message": exc.message,
-                "details": exc.details,
-            },
-        },
-    )
-
 
 app.include_router(auth_router)
 app.include_router(users_router)

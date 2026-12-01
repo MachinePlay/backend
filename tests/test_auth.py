@@ -73,13 +73,14 @@ async def test_register_rejects_invalid_and_taken_handles() -> None:
     # The request is lowercased before matching.
     await User(github_id=1, login="taken").insert()
 
-    for bad in ["", "-foo", "foo-", "fo--o", "Foo!", "a" * 33, "machineplay"]:
+    for bad in ["", "-foo", "foo-", "fo--o", "Foo!", "a" * 33]:
         async with _client() as client:
             client.cookies.set("session", _session_cookie(PENDING))
             resp = await client.post("/auth/register", json={"login": bad})
-        assert resp.status_code == 409, bad
+        assert resp.status_code == 422, bad
 
-    for taken in ["taken", "Taken", "TAKEN"]:  # case-insensitive collision
+    # Reserved, then case-insensitive collisions.
+    for taken in ["machineplay", "taken", "Taken", "TAKEN"]:
         async with _client() as client:
             client.cookies.set("session", _session_cookie(PENDING))
             resp = await client.post("/auth/register", json={"login": taken})
@@ -188,10 +189,10 @@ async def test_register_engine_rejects_bad_names() -> None:
                     "name": bad,
                     "version": "v1",
                     "repository": "uploader/bot",
-                    "digest": "sha256:abc",
+                    "digest": "sha256:" + "a" * 64,
                 },
             )
-            assert resp.status_code == 409, bad
+            assert resp.status_code == 422, bad
 
         # Names are lowercased, not rejected, on case mismatch.
         ok = await client.post(
@@ -201,7 +202,7 @@ async def test_register_engine_rejects_bad_names() -> None:
                 "name": "MyBot",
                 "version": "v1",
                 "repository": "uploader/mybot",
-                "digest": "sha256:abc",
+                "digest": "sha256:" + "a" * 64,
             },
         )
     assert ok.status_code == 200

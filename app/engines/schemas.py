@@ -1,10 +1,65 @@
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
+from app.fields import Description, matching, stripped
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
+
+MAX_TAGS = 10
+
+
+def normalize_tags(tags: list[str]) -> list[str]:
+    """Drop blanks and duplicates, keeping order."""
+    tags = list(dict.fromkeys(filter(None, tags)))
+    if len(tags) > MAX_TAGS:
+        raise ValueError(f"at most {MAX_TAGS} tags per engine")
+    return tags
+
+
+Lowercase = StringConstraints(strip_whitespace=True, to_lower=True)
+
+# Engine names live in URLs and docker repository paths.
+EngineName = Annotated[
+    str,
+    Lowercase,
+    matching(
+        r"[a-z0-9](?:[._-]?[a-z0-9]){0,63}",
+        "engine name must be 1-64 characters: a-z, 0-9 and single "
+        "interior separators (. _ -)",
+    ),
+]
+
+# Docker's tag grammar, capped at 64 chars. `machineplay upload` checks the same.
+VersionLabel = Annotated[
+    str,
+    stripped(),
+    matching(
+        r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}",
+        "version must be 1-64 characters of letters, digits, '.', '_' and '-', "
+        "starting with a letter, digit or '_'",
+    ),
+]
+
+# `+`/`#` allowed for "c++" and "c#"; blanks are for `normalize_tags` to drop.
+Tag = Annotated[
+    str,
+    Lowercase,
+    matching(
+        r"(?:[a-z0-9+#](?:[._-]?[a-z0-9+#]){0,23})?",
+        "invalid tag {!r}: tags are 1-24 characters of a-z, 0-9, + and #, with "
+        "single interior separators (. _ -)",
+    ),
+]
+Tags = Annotated[list[Tag], AfterValidator(normalize_tags)]
+
+Digest = Annotated[
+    str,
+    stripped(),
+    matching(r"sha256:[0-9a-f]{64}", "digest must be 'sha256:' and 64 hex digits"),
+]
 
 
 class EngineOut(BaseModel):
@@ -46,24 +101,25 @@ class EngineDetailOut(EngineOut):
 
 class EngineUpdateRequest(BaseModel):
     # Omitted fields are left unchanged; `tags` replaces the whole list.
-    name: str | None = Field(default=None, max_length=64)
-    description: str | None = Field(default=None, max_length=500)
-    tags: list[str] | None = None
+    name: EngineName | None = None
+    description: Description | None = None
+    tags: Tags | None = None
 
 
 class EngineVersionUpdateRequest(BaseModel):
     # Renaming only moves the label: games and tournaments keep the string they
     # recorded.
-    version: str | None = Field(default=None, max_length=64)
+    version: VersionLabel | None = None
 
 
 class EngineRegisterRequest(BaseModel):
-    name: str
-    version: str
+    name: EngineName
+    version: VersionLabel
     # e.g. "alice/myengine", no host or tag.
-    repository: str
-    digest: str
-    size_bytes: int = 0
+    repository: Annotated[str, Lowercase, Field(max_length=255)]
+    digest: Digest
+    # Up to 1 TiB; Mongo can't store past an int64.
+    size_bytes: int = Field(default=0, ge=0, le=2**40)
 
 
 class EngineRegisterResponse(BaseModel):

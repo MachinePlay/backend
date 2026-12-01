@@ -38,7 +38,13 @@ class ConflictError(AppException):
     message = "Resource already exists"
 
 
-class RunnerBusyError(AppException):
+class InvalidError(AppException):
+    status_code = 422
+    code = "invalid_request"
+    message = "Invalid request"
+
+
+class RunnerUnavailableError(AppException):
     status_code = 503
-    code = "runner_busy"
-    message = "Runner is at capacity"
+    code = "runner_unavailable"
+    message = "Runner is not available"

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.books import service as books
 from app.config import settings
+from app.fields import TimeControl
 from app.ratings.models import Rating, RatingChange
 
 
@@ -16,8 +17,7 @@ class StartGameRequest(BaseModel):
     # Specific uploaded versions to play; defaults to each engine's latest.
     white_version_id: UUID | None = None
     black_version_id: UUID | None = None
-    # "base+inc" in seconds (e.g. "30+0.3").
-    tc: str = Field(default_factory=lambda: settings.tc)
+    tc: TimeControl = Field(default_factory=lambda: settings.tc)
     # Book slug; "none" plays from the initial position.
     book: str = books.DEFAULT_SLUG
 

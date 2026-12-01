@@ -14,6 +14,7 @@ from app.books.router import router as books_router
 from app.config import settings
 from app.engines.router import router as engines_router
 from app.games.router import router as games_router
+from app.play.router import router as play_router
 from app.ratings import service as ratings
 from app.ratings.router import router as ratings_router
 from app.registry import service as registry
@@ -105,6 +106,11 @@ TAGS_METADATA = [
         "runner and watch its pairings play out with live standings.",
     },
     {
+        "name": "Play",
+        "description": "Unrated games of a person against their own engine, "
+        "hosted on their machine by `machineplay play`.",
+    },
+    {
         "name": "Opening books",
         "description": "The opening lines games are dealt to start from, so "
         "two deterministic engines don't replay one game all tournament.",
@@ -159,4 +165,5 @@ app.include_router(runners_router)
 app.include_router(tournaments_router)
 app.include_router(books_router)
 app.include_router(ratings_router)
+app.include_router(play_router)
 app.include_router(streaming_router)

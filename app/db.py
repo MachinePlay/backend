@@ -9,6 +9,7 @@ from app.books.models import Book
 from app.config import settings
 from app.engines.models import Engine, EngineVersion
 from app.games.models import Game
+from app.play.models import HumanGame
 from app.runners.models import Runner
 from app.tournaments.models import Tournament
 from app.users.models import User
@@ -19,6 +20,7 @@ DOCUMENT_MODELS = [
     EngineVersion,
     ApiToken,
     Game,
+    HumanGame,
     Runner,
     Tournament,
     User,

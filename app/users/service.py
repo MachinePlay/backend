@@ -12,6 +12,7 @@ RESERVED_HANDLES = {
     "docs",
     "engine",
     "game",
+    "play",
     "register",
     "runners",
     "tournament",

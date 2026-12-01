@@ -2,9 +2,9 @@
 what an account owns is live: tokens, running tournaments, playing games.
 
 Order: revoke access; stop tournaments, then games (a running tournament answers
-a finished game by dispatching the next one); delete engines, images and
-runners; scrub the handle from history; delete the user. Finished games survive
-because they carry denormalized names and versions.
+a finished game by dispatching the next one); delete human games, engines,
+images and runners; scrub the handle from history; delete the user. Finished
+engine games survive because they carry denormalized names and versions.
 """
 
 import logging
@@ -19,6 +19,7 @@ from app.engines import service as engines
 from app.engines.models import Engine
 from app.games import queries as game_queries
 from app.games.models import Game
+from app.play import service as play
 from app.runners import connections
 from app.runners.models import Runner
 from app.streaming import lifecycle
@@ -53,6 +54,7 @@ async def delete_account(user: User) -> None:
     await _abort_running_tournaments(user.id, runner_ids)
     await _abort_active_games(engine_ids, runner_ids)
 
+    await play.delete_owned(user)
     await engines.delete_owned_engines(user)
     await Runner.find(ref_field(Runner.owner) == user.id).delete()
     for runner_id in runner_ids:

@@ -23,7 +23,7 @@ from app import (
     tournaments,
     users,
 )
-from app.models import ApiToken, User
+from app.models import ApiToken, Engine, User
 from app.schemas import (
     ApiTokenOut,
     BookOut,
@@ -138,6 +138,14 @@ async def registry_token(request: Request) -> RegistryTokenOut:
 engines_router = APIRouter(tags=["Engines"])
 
 
+async def engine_from_path(login: str, engine_name: str) -> Engine:
+    return await engines.by_name(await users.by_login(login), engine_name)
+
+
+# Goes after `auth.CurrentUser` in signatures, so anonymous calls get 401, not 404.
+PathEngine = Annotated[Engine, Depends(engine_from_path)]
+
+
 @engines_router.get("/engine", response_model=list[EngineOut])
 async def list_engines() -> list[EngineOut]:
     return await engines.list_engines()
@@ -153,45 +161,37 @@ async def register_engine(
 
 
 @engines_router.get("/user/{login}/{engine_name}", response_model=EngineDetailOut)
-async def get_engine_by_name(login: str, engine_name: str) -> EngineDetailOut:
+async def get_engine_by_name(engine: PathEngine) -> EngineDetailOut:
     """Engine detail addressed GitHub-style: owner handle + engine name."""
-    owner = await users.by_login(login)
-    return await engines.detail(await engines.by_name(owner, engine_name))
+    return await engines.detail(engine)
 
 
 @engines_router.patch("/user/{login}/{engine_name}", response_model=EngineDetailOut)
 async def update_engine(
-    login: str,
-    engine_name: str,
     payload: EngineUpdateRequest,
     user: auth.CurrentUser,
+    engine: PathEngine,
 ) -> EngineDetailOut:
     """Edit an engine's name/description/tags (owner or admin)."""
-    owner = await users.by_login(login)
-    engine = await engines.by_name(owner, engine_name)
     return await engines.detail(await engines.edit_engine(user, engine, payload))
 
 
 @engines_router.delete("/user/{login}/{engine_name}", status_code=204)
-async def delete_engine(login: str, engine_name: str, user: auth.CurrentUser) -> None:
+async def delete_engine(user: auth.CurrentUser, engine: PathEngine) -> None:
     """Delete an engine, its versions, and its registry images (owner/admin)."""
-    owner = await users.by_login(login)
-    await engines.delete_engine(user, await engines.by_name(owner, engine_name))
+    await engines.delete_engine(user, engine)
 
 
 @engines_router.patch(
     "/user/{login}/{engine_name}/version/{version_id}", response_model=EngineDetailOut
 )
 async def update_engine_version(
-    login: str,
-    engine_name: str,
     version_id: UUID,
     payload: EngineVersionUpdateRequest,
     user: auth.CurrentUser,
+    engine: PathEngine,
 ) -> EngineDetailOut:
     """Rename one uploaded version's label (owner or admin)."""
-    owner = await users.by_login(login)
-    engine = await engines.by_name(owner, engine_name)
     await engines.edit_version(user, engine, version_id, payload)
     return await engines.detail(engine)
 
@@ -200,15 +200,12 @@ async def update_engine_version(
     "/user/{login}/{engine_name}/version/{version_id}", status_code=204
 )
 async def delete_engine_version(
-    login: str,
-    engine_name: str,
     version_id: UUID,
     user: auth.CurrentUser,
+    engine: PathEngine,
 ) -> None:
     """Delete one uploaded version and its registry image (owner/admin).
     Refused while that version has a game pending or playing."""
-    owner = await users.by_login(login)
-    engine = await engines.by_name(owner, engine_name)
     await engines.delete_version(user, engine, version_id)
 
 

@@ -355,7 +355,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 1 | Any disconnect or restart throws away every in-flight game and unsent result | phase 1 |
 | 2 | **One unknown message ends the session (backend) or the process (runner).** The protocol can't be extended while this is deployed, and every runner on PyPI has it. The backend's `Introduction` parse fails the same way and has no timeout | phase 0 |
-| 3 | **PyPI's newest runner is 0.2.0 (2026-08-08)** and the docs tell volunteers to install it. It ignores `StartGame.opening`, plays from the initial position, and the backend records the dealt opening anyway: wrong games that could be rated. No outside runner has connected yet **[prod]** | phase 0: release, then P8 |
+| 3 | **A 0.2.0 runner, PyPI's newest until 0.3.0 (2026-12-01), ignores `StartGame.opening`**, plays from the initial position, and the backend records the dealt opening anyway: wrong games that could be rated. Nothing refuses one yet. No outside runner has connected as of 2026-11-30 **[prod]** | phase 0: P8 |
 | 4 | `finish_game` isn't conditional: two endings both apply, and a cancelled game can keep a rating change | phase 0 (P4) |
 | 5 | `/stream/game` for a game that isn't on the bus yields `GameEndEvent(result, pgn)`: status defaults to `ended`, no reason, and the final moves never arrive. Also hit when a game ends between the page's fetch and opening the stream | phase 0 |
 | 6 | EventSource never recovers from a 502 | phase 0: socket activation + a reconnect wrapper |
@@ -416,11 +416,12 @@ later.
 
 - [ ] Both receivers: on `ValidationError`, log and continue (P5). Timeout on the intro.
 - [ ] `Introduction` gains `protocol: int = 0` and `version: str = ""`; store both on
-      `Runner`, show them on its page. `0` means "0.2.0 or older".
+      `Runner`, show them on its page. `0` means "0.3.0 or older".
 - [ ] `MIN_PROTOCOL` in the backend: below it, no dispatch and a clear error to whoever
       picked that runner (P8).
-- [ ] Publish 0.3.0 to PyPI. Bump on every runner change: the prod runner also says
-      0.2.0 while running the tip of main.
+- [ ] Publish the runner with these as 0.4.0 (0.3.0 only added `machineplay play`).
+      Bump on every runner change: the prod runner runs the tip of main, whatever
+      version it says.
 - [ ] Contract tests: check in JSON of every message each released protocol sends and
       receives; tests assert today's schemas still parse it. This is what stops a
       well-meant refactor from breaking volunteers.
@@ -599,8 +600,8 @@ rules as the wire (P6).
 
 ## 10. Open questions
 
-1. Phase 1 order: resume needs a runner release. Wait until 0.3.0 is out, or put resume
-   *in* 0.3.0 so volunteers upgrade once?
+1. Phase 1 order: resume needs a runner release. Wait until 0.4.0 is out, or put resume
+   *in* 0.4.0 so volunteers upgrade once?
 2. P6 softens "backward compatibility is worth nothing" in `CLAUDE.md` for the wire
    protocol. Agreed? How many protocol versions back?
 3. Single games aren't retried. After phase 1 they are lost only when the runner itself

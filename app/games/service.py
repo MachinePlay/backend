@@ -17,6 +17,7 @@ from app.exceptions import (
     InvalidError,
     RunnerUnavailableError,
 )
+from app.fields import TimeControl
 from app.games import queries as game_queries
 from app.games.models import Game
 from app.games.schemas import StartGameRequest, StartGameResponse
@@ -35,7 +36,7 @@ def build_game(
     black: Engine,
     white_version: EngineVersion,
     black_version: EngineVersion,
-    tc: str,
+    tc: TimeControl,
     creator: User,
     runner_id: UUID | None = None,
     tournament: Tournament | None = None,
@@ -71,7 +72,7 @@ async def create_game(
     black: Engine,
     white_version: EngineVersion,
     black_version: EngineVersion,
-    tc: str,
+    tc: TimeControl,
     creator: User,
     runner_id: UUID | None = None,
     book: str | None = None,

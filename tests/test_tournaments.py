@@ -13,6 +13,7 @@ from app.documents import ref_field, ref_id, utcnow
 from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
 from app.exceptions import ForbiddenError, InvalidError
+from app.fields import TimeControl
 from app.games.models import Game
 from app.runners import connections
 from app.runners.models import Runner
@@ -125,7 +126,7 @@ async def test_create_round_robin_dispatches_up_to_capacity() -> None:
                 entries=_entries(*engines),
                 games_per_pairing=2,
                 runner_id=conn.runner_id,
-                tc="10+0.1",
+                tc=TimeControl("10+0.1"),
             ),
         )
         # 3 pairs * 2 games each.
@@ -708,16 +709,19 @@ async def test_deleting_an_entered_version_keeps_tournament_history(
 
 def test_estimate_scales_with_base_and_increment() -> None:
     # Both sides' budget over ETA_MOVES_PER_SIDE moves, plus startup.
-    assert standings.estimate_game_seconds("30+0.3") == 2 * (30 + 40 * 0.3) + 10
+    assert (
+        standings.estimate_game_seconds(TimeControl("30+0.3"))
+        == 2 * (30 + 40 * 0.3) + 10
+    )
     # An increment-less control is still accepted.
-    assert standings.estimate_game_seconds("60") == 2 * 60 + 10
+    assert standings.estimate_game_seconds(TimeControl("60")) == 2 * 60 + 10
     # More slots finish the same work proportionally sooner.
-    one = standings.estimate_remaining_seconds("10+0.1", 100, 1)
-    four = standings.estimate_remaining_seconds("10+0.1", 100, 4)
+    one = standings.estimate_remaining_seconds(TimeControl("10+0.1"), 100, 1)
+    four = standings.estimate_remaining_seconds(TimeControl("10+0.1"), 100, 4)
     assert one is not None and four is not None
     assert one == pytest.approx(four * 4)
     # Nothing left to play has no ETA.
-    assert standings.estimate_remaining_seconds("10+0.1", 0, 4) is None
+    assert standings.estimate_remaining_seconds(TimeControl("10+0.1"), 0, 4) is None
 
 
 async def test_rejects_more_games_than_the_tournament_cap() -> None:
@@ -763,7 +767,7 @@ async def test_allows_a_long_head_to_head_match() -> None:
                 entries=_entries(e1, e2),
                 games_per_pairing=500,
                 runner_id=conn.runner_id,
-                tc="10+0.1",
+                tc=TimeControl("10+0.1"),
             ),
         )
         assert await Game.find(ref_field(Game.tournament) == tour.id).count() == 500
@@ -783,7 +787,7 @@ async def test_allows_a_long_head_to_head_match() -> None:
         assert detail.progress.pending == 499
         # 500 games, one slot: the ETA is the whole match end to end.
         assert detail.eta_seconds == pytest.approx(
-            500 * standings.estimate_game_seconds("10+0.1")
+            500 * standings.estimate_game_seconds(TimeControl("10+0.1"))
         )
     finally:
         _cleanup(conn)
@@ -909,7 +913,7 @@ async def test_tournament_deals_paired_openings_by_default() -> None:
                 entries=_entries(*engines),
                 games_per_pairing=4,
                 runner_id=conn.runner_id,
-                tc="10+0.1",
+                tc=TimeControl("10+0.1"),
             ),
         )
         assert tour.book == books.DEFAULT_SLUG

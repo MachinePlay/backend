@@ -8,6 +8,7 @@ from app.auth.tokens import mint_token
 from app.books import service as books
 from app.documents import utcnow
 from app.engines.models import Engine, EngineVersion
+from app.fields import TimeControl
 from app.games import service as games
 from app.games.models import Game, Score
 from app.main import app
@@ -140,7 +141,7 @@ async def test_create_game_pending_until_scheduled() -> None:
     _, user, engine, version = await _setup()
     # create_game pins the pairing but leaves it PENDING — not on any runner yet.
     doc = await games.create_game(
-        engine, engine, version, version, tc="10+0.1", creator=user
+        engine, engine, version, version, tc=TimeControl("10+0.1"), creator=user
     )
     try:
         assert doc.status == ws_schemas.GameStatus.PENDING

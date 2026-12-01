@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING, IndexModel
 
 from app.documents import UUIDDocument, ref_id, utcnow
 from app.engines.models import Engine, EngineVersion
+from app.fields import TimeControl
 from app.ratings.models import RatingChange
 from app.runners.models import Runner
 from app.tournaments.models import Tournament
@@ -54,7 +55,7 @@ class GameFields(BaseModel):
     # A tournament game's creator is the tournament's.
     creator: Link[User]
     runner: Link[Runner] | None = None
-    tc: str
+    tc: TimeControl
     # `tournament_seq` is the game's index in the pairing order (interleaved by
     # round). Pairings are inserted in one batch, so `created_at` can't order them.
     tournament: Link[Tournament] | None = None

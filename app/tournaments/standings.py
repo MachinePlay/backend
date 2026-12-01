@@ -5,6 +5,7 @@ from uuid import UUID
 from machineplay.schemas import GameStatus
 
 from app.documents import ref_field
+from app.fields import TimeControl
 from app.games.models import Game
 from app.ratings.models import Rating
 from app.tournaments.models import Tournament
@@ -142,15 +143,15 @@ def compute_standings(
     return rows
 
 
-def estimate_game_seconds(tc: str) -> float:
+def estimate_game_seconds(tc: TimeControl) -> float:
     """Crude wallclock per game: both sides spend most of their budget.
     Mirrored in the frontend's `src/tc.ts`."""
-    base, _, inc = tc.partition("+")
-    seconds = 2 * (float(base) + ETA_MOVES_PER_SIDE * float(inc or 0))
-    return seconds + ETA_STARTUP_SECONDS
+    return 2 * (tc.base + ETA_MOVES_PER_SIDE * tc.inc) + ETA_STARTUP_SECONDS
 
 
-def estimate_remaining_seconds(tc: str, unplayed: int, max_games: int) -> float | None:
+def estimate_remaining_seconds(
+    tc: TimeControl, unplayed: int, max_games: int
+) -> float | None:
     """Wallclock left for `unplayed` games sharing `max_games` runner slots."""
     if unplayed <= 0 or max_games <= 0:
         return None

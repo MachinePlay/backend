@@ -9,6 +9,7 @@ from app.auth.tokens import mint_token
 from app.documents import ref_field, ref_id
 from app.engines import queries as engine_queries
 from app.engines.models import Engine, EngineVersion
+from app.fields import TimeControl
 from app.games.models import Game
 from app.main import app
 from app.ratings import glicko2, service as ratings
@@ -51,7 +52,7 @@ def test_glickman_example() -> None:
     ],
 )
 def test_category_by_estimated_duration(tc: str, expected: RatingCategory) -> None:
-    assert ratings.category(tc) == expected
+    assert ratings.category(TimeControl(tc)) == expected
 
 
 async def _version(owner: User, name: str, version: str = "v1") -> EngineVersion:
@@ -94,7 +95,7 @@ async def _game(
         black_version=black,
         white_version_name=white.version,
         black_version_name=black.version,
-        tc=tc,
+        tc=TimeControl(tc),
         creator=w_engine.owner,
         tournament=Tournament.link_from_id(uuid4()) if rated else None,
         rated=rated,
@@ -290,7 +291,7 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
                 ],
                 games_per_pairing=1,
                 runner_id=conn.runner_id,
-                tc="60+1",
+                tc=TimeControl("60+1"),
             ),
         )
         game = await Game.find_one(ref_field(Game.tournament) == tour.id)

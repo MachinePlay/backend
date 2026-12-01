@@ -13,6 +13,7 @@ from app.auth.tokens import mint_token
 from app.config import settings
 from app.documents import ref_field, utcnow
 from app.engines.models import Engine, EngineVersion
+from app.fields import TimeControl
 from app.games.models import Game
 from app.main import app
 from app.ratings.models import RatingChange
@@ -578,11 +579,11 @@ async def test_engine_stats_count_finished_games_from_both_sides() -> None:
         return g
 
     won = finished(a, b, "1-0")
-    won.rated, won.rated_at, won.tc = True, utcnow(), "180+2"
+    won.rated, won.rated_at, won.tc = True, utcnow(), TimeControl("180+2")
     won.white_version = EngineVersion.link_from_id(va.id)
     won.white_rating = RatingChange(before=1500, after=1520)
     old = finished(b, a, "0-1")
-    old.rated, old.rated_at, old.tc = True, utcnow(), "180+2"
+    old.rated, old.rated_at, old.tc = True, utcnow(), TimeControl("180+2")
     old.black_version = EngineVersion.link_from_id(va.id)
     old.black_rating = RatingChange(before=1480, after=1500)
     old.ended_at = utcnow() - timedelta(days=8)
@@ -618,7 +619,8 @@ async def test_week_delta_sums_the_latest_versions_changes_per_category() -> Non
         white: UUID, black: UUID, tc: str, white_delta: float, black_delta: float
     ) -> None:
         g = _game(a, b, GameStatus.ENDED)
-        g.rated, g.rated_at, g.ended_at, g.tc = True, utcnow(), utcnow(), tc
+        g.rated, g.rated_at, g.ended_at = True, utcnow(), utcnow()
+        g.tc = TimeControl(tc)
         g.white_version = EngineVersion.link_from_id(white)
         g.black_version = EngineVersion.link_from_id(black)
         g.white_rating = RatingChange(before=1500, after=1500 + white_delta)

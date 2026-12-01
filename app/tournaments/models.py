@@ -10,6 +10,7 @@ from pymongo import ASCENDING, IndexModel
 
 from app.documents import UUIDDocument, ref_id, utcnow
 from app.engines.models import Engine, EngineVersion
+from app.fields import TimeControl
 from app.runners.models import Runner
 from app.users.models import User
 
@@ -57,7 +58,7 @@ class Tournament(UUIDDocument):
     created_by: str
     # Every game plays on this one runner, so hardware is equal.
     runner: Link[Runner]
-    tc: str
+    tc: TimeControl
     format: TournamentFormat
     rated: bool = False
     # Colors alternate across a pairing's games; odd counts are allowed.

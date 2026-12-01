@@ -17,6 +17,7 @@ from pymongo import UpdateOne
 
 from app.documents import ref_id, utcnow
 from app.engines.models import EngineVersion
+from app.fields import TimeControl
 from app.games.models import Game
 from app.ratings import glicko2
 from app.ratings.models import Rating, RatingCategory, RatingChange
@@ -34,9 +35,8 @@ BULLET_UNDER_SECONDS = 60
 BLITZ_UNDER_SECONDS = 300
 
 
-def category(tc: str) -> RatingCategory:
-    base, _, inc = tc.partition("+")
-    estimate = float(base) + 40 * float(inc or 0)
+def category(tc: TimeControl) -> RatingCategory:
+    estimate = tc.base + 40 * tc.inc
     if estimate < BULLET_UNDER_SECONDS:
         return RatingCategory.BULLET
     if estimate < BLITZ_UNDER_SECONDS:
@@ -59,7 +59,7 @@ class _Unrated(BaseModel):
     white_version: Link[EngineVersion]
     black_version: Link[EngineVersion]
     result: str
-    tc: str
+    tc: TimeControl
 
 
 _lock = asyncio.Lock()

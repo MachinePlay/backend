@@ -152,6 +152,11 @@ async def test_runner_fields_are_bounded(bad: dict[str, str]) -> None:
         {"name": " "},
         {"name": "x" * 101},
         {"tc": "banana"},
+        {"tc": "0+1"},
+        {"tc": "3601"},
+        {"tc": "60+61"},
+        {"tc": "٣٠"},
+        {"tc": "9" * 400},
         {"entries": []},
         {"games_per_pairing": 0},
         # Must be refused before the schedule is built.

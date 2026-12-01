@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.books import service as books
 from app.config import settings
-from app.fields import TimeControl, stripped
+from app.fields import PlayableTimeControl, stripped
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
 from app.tournaments.models import TournamentFormat, TournamentStatus
@@ -35,7 +35,7 @@ class TournamentCreateRequest(BaseModel):
     games_per_pairing: int = Field(default=2, ge=1)
     # Must be online.
     runner_id: UUID
-    tc: TimeControl = Field(default_factory=lambda: settings.tc)
+    tc: PlayableTimeControl = Field(default_factory=lambda: settings.tc)
     # Book slug; "none" plays from the initial position.
     book: str = books.DEFAULT_SLUG
 

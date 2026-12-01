@@ -9,6 +9,7 @@ from machineplay.schemas import GameStatus
 from app.documents import ref_field, utcnow
 from app.engines.models import Engine, EngineVersion
 from app.engines.schemas import EngineDetailOut, EngineOut, EngineVersionOut
+from app.fields import TimeControl
 from app.games import queries as game_queries
 from app.games.models import Game
 from app.ratings import service as ratings
@@ -194,7 +195,8 @@ async def _week_deltas(
     )
     out: dict[UUID, dict[RatingCategory, float]] = defaultdict(dict)
     for row in rows:
-        deltas, cat = out[row["_id"]["version"]], ratings.category(row["_id"]["tc"])
+        deltas = out[row["_id"]["version"]]
+        cat = ratings.category(TimeControl(row["_id"]["tc"]))
         deltas[cat] = deltas.get(cat, 0.0) + row["delta"]
     return out
 

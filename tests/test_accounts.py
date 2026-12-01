@@ -11,6 +11,7 @@ from app.auth.tokens import mint_token
 from app.config import settings
 from app.documents import ref_field
 from app.engines.models import Engine, EngineVersion
+from app.fields import TimeControl
 from app.games.models import Game
 from app.main import app
 from app.runners import connections
@@ -85,7 +86,7 @@ async def _tournament(
             entries=[TournamentEntry(engine_id=e.id) for e in entrants],
             games_per_pairing=2,
             runner_id=conn.runner_id,
-            tc="10+0.1",
+            tc=TimeControl("10+0.1"),
         ),
     )
 

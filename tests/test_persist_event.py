@@ -5,7 +5,7 @@ from machineplay import schemas
 from machineplay.schemas import GameStatus
 
 from app.engines.models import Engine
-from app.games.models import Game
+from app.games.models import Game, Score
 from app.streaming.lifecycle import persist_event
 from app.users.models import User
 from tests import factories
@@ -96,6 +96,72 @@ async def test_move_event_keeps_evals_aligned_with_moves() -> None:
     assert refreshed.evals[0].depth == 8
     assert refreshed.evals[0].score_cp == 31
     assert refreshed.evals[1] is None
+
+
+async def _move(game: Game, ply: int, analysis: schemas.SearchInfo | None) -> None:
+    await persist_event(
+        game.id,
+        schemas.MoveEvent(
+            uci="e2e4",
+            san="e4",
+            from_square="e2",
+            to_square="e4",
+            fen="fen",
+            ply=ply,
+            white_clock=30.0,
+            black_clock=30.0,
+            analysis=analysis,
+        ),
+    )
+
+
+async def _score(game: Game) -> Score | None:
+    refreshed = await Game.get(game.id)
+    assert refreshed is not None
+    return refreshed.score
+
+
+async def test_move_event_stores_the_score_in_whites_frame() -> None:
+    g = await _make_game()
+
+    await _move(g, 1, schemas.SearchInfo(score_cp=30))
+    assert await _score(g) == Score(cp=30)
+    await _move(g, 2, schemas.SearchInfo(score_cp=50))
+    assert await _score(g) == Score(cp=-50)
+    # Neither a missing search nor an unscored one replaces it.
+    await _move(g, 3, None)
+    await _move(g, 4, schemas.SearchInfo(depth=3))
+    assert await _score(g) == Score(cp=-50)
+    await _move(g, 5, schemas.SearchInfo(score_mate=-2))
+    assert await _score(g) == Score(mate=-2)
+
+
+async def test_fen_event_recomputes_the_score() -> None:
+    g = await _make_game()
+
+    def fen(*evals: schemas.SearchInfo | None) -> schemas.FenEvent:
+        return schemas.FenEvent(
+            fen="fen",
+            ply=len(evals),
+            white_name=None,
+            black_name=None,
+            moves=["e4"] * len(evals),
+            evals=list(evals),
+            white_clock=30.0,
+            black_clock=30.0,
+            result=None,
+            status=GameStatus.PLAYING,
+            game_id=g.id,
+        )
+
+    await persist_event(
+        g.id,
+        fen(schemas.SearchInfo(score_cp=30), schemas.SearchInfo(score_mate=3), None),
+    )
+    assert await _score(g) == Score(mate=-3)
+    # A retried game starts over from its opening.
+    await persist_event(g.id, fen(None, None))
+    assert await _score(g) is None
 
 
 async def test_live_only_events_are_not_persisted() -> None:

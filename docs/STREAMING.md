@@ -85,7 +85,7 @@ kills *X*?"
 
 | State | Lives in | Dies with |
 | --- | --- | --- |
-| Moves, evals, clocks, result, status | Mongo `Game` | nothing here |
+| Moves, evals, score, clocks, result, status | Mongo `Game` | nothing here |
 | Pairing queue (`PENDING` games) | Mongo `Game` | nothing here |
 | Runner identity, owner, name | Mongo `Runner`, `runner.json` on the runner | nothing here |
 | Online flag, slots in use, unsent commands | `RunnerConnection` (backend memory) | **the socket** |
@@ -165,8 +165,8 @@ frames, discriminated on `cmd`, and on `type` inside a game event.
 | Stream event | Persisted | On the live (home) stream |
 | --- | --- | --- |
 | `game_start` | status | yes |
-| `fen` (full snapshot) | replaces moves, evals, clocks | yes |
-| `move` | appended | yes |
+| `fen` (full snapshot) | replaces moves, evals, score, clocks | yes |
+| `move` | appended; updates score, clocks | yes |
 | `engine_info` | no, throttled to ~6/s | no |
 | `uci_log` | last 100 lines, when the game ends | no |
 | `game_end` | status, result, reason, PGN | yes |

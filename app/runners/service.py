@@ -7,7 +7,7 @@ from machineplay import schemas
 from app.documents import ref_field, ref_id, utcnow
 from app.exceptions import ForbiddenError, NotFoundError
 from app.games import queries as game_queries
-from app.games.models import Game
+from app.games.models import Game, GameSummary
 from app.runners import connections
 from app.runners.models import Runner
 from app.runners.schemas import RunnerDetailOut, RunnerOut, RunnerUpdateRequest
@@ -118,6 +118,7 @@ async def runner_detail(runner_id: UUID) -> RunnerDetailOut:
             Game.status == schemas.GameStatus.PLAYING,
         )
         .sort("+created_at")
+        .project(GameSummary)
         .to_list()
     )
     recent = (
@@ -127,6 +128,7 @@ async def runner_detail(runner_id: UUID) -> RunnerDetailOut:
         )
         .sort("-ended_at")
         .limit(10)
+        .project(GameSummary)
         .to_list()
     )
     return RunnerDetailOut(

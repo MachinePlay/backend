@@ -8,7 +8,7 @@ from machineplay import schemas
 from machineplay.schemas import GameStatus
 
 from app.documents import utcnow
-from app.games.models import Game
+from app.games.models import Game, latest_score, score_at
 from app.runners import connections
 from app.streaming.streams import game_registry, live_stream
 
@@ -83,21 +83,31 @@ async def persist_event(game_id: UUID, event: schemas.GameStreamEvent) -> None:
         case schemas.FenEvent(
             fen=fen, moves=moves, evals=evals, white_clock=wc, black_clock=bc
         ):
+            score = latest_score(evals)
             update["$set"] = {
                 "fen": fen,
                 "moves": list(moves),
+                "score": score.model_dump() if score else None,
                 "evals": [e.model_dump() if e else None for e in evals],
                 "white_clock": wc,
                 "black_clock": bc,
             }
         case schemas.MoveEvent(
-            san=san, fen=fen, analysis=analysis, white_clock=wc, black_clock=bc
+            san=san,
+            fen=fen,
+            ply=ply,
+            analysis=analysis,
+            white_clock=wc,
+            black_clock=bc,
         ):
             update["$push"] = {
                 "moves": san,
                 "evals": analysis.model_dump() if analysis else None,
             }
             update["$set"] = {"fen": fen, "white_clock": wc, "black_clock": bc}
+            # The event's ply counts the move itself.
+            if score := score_at(analysis, ply - 1):
+                update["$set"]["score"] = score.model_dump()
         case schemas.GameEndEvent(result=result, pgn=pgn, status=status, reason=reason):
             set_fields: dict[str, object] = {
                 "status": status,

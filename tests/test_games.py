@@ -9,7 +9,7 @@ from app.books import service as books
 from app.documents import utcnow
 from app.engines.models import Engine, EngineVersion
 from app.games import service as games
-from app.games.models import Game
+from app.games.models import Game, Score
 from app.main import app
 from app.runners import connections
 from app.runners.models import Runner
@@ -379,9 +379,9 @@ async def test_game_list_names_the_tournament_and_carries_the_latest_score() -> 
         tournament=tour,
         status=ws_schemas.GameStatus.PLAYING,
         moves=["e4", "e5", "Nf3"],
-        # Black's +50 from its own side is -50 for White; the later None and
-        # unscored entries don't count.
+        score=Score(cp=-50),
         evals=[SearchInfo(score_cp=30), SearchInfo(score_cp=50), None],
+        pgn="1. e4 e5 2. Nf3 *",
     ).insert()
 
     async with AsyncClient(
@@ -391,6 +391,7 @@ async def test_game_list_names_the_tournament_and_carries_the_latest_score() -> 
 
     assert row["tournament_name"] == "Winter Open"
     assert row["score"] == {"cp": -50, "mate": None}
+    assert not {"evals", "uci_tail", "pgn"} & row.keys()
 
 
 async def test_game_list_keeps_playing_games_behind_a_pending_backlog() -> None:

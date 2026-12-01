@@ -8,7 +8,7 @@ from app.documents import ref_field, ref_id
 from app.engines.models import EngineVersion
 from app.exceptions import NotFoundError
 from app.games import queries as game_queries
-from app.games.models import Game
+from app.games.models import Game, GameSummary
 from app.ratings import service as ratings
 from app.runners import connections
 from app.runners.models import Runner
@@ -59,6 +59,7 @@ async def tournament_detail(tournament_id: UUID) -> TournamentDetailOut:
             ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         .sort("+tournament_seq", "+created_at")
+        .project(GameSummary)
         .to_list()
     )
     eta = (
@@ -117,6 +118,7 @@ async def tournament_games(
         .sort(*order, "+created_at")
         .skip(offset)
         .limit(limit)
+        .project(GameSummary)
         .to_list()
     )
     return TournamentGamesOut(

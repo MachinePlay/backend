@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from uuid import UUID
 
 from beanie.operators import In, Or
@@ -6,28 +7,14 @@ from machineplay import schemas
 from app.documents import ref_field, ref_id
 from app.engines.models import EngineVersion
 from app.exceptions import NotFoundError
-from app.games.models import Game
-from app.games.schemas import GameDetailOut, GameOut, Score
+from app.games.models import Game, GameFields, GameSummary
+from app.games.schemas import GameDetailOut, GameOut
 from app.ratings import service as ratings
 from app.runners.models import Runner
 from app.tournaments.models import Tournament
 
 
-def latest_score(game: Game) -> Score | None:
-    for ply in range(len(game.evals) - 1, -1, -1):
-        info = game.evals[ply]
-        if info is None:
-            continue
-        # Even plies are White's moves; UCI scores from the mover's side.
-        sign = 1 if ply % 2 == 0 else -1
-        if info.score_mate is not None:
-            return Score(mate=sign * info.score_mate)
-        if info.score_cp is not None:
-            return Score(cp=sign * info.score_cp)
-    return None
-
-
-async def to_out(docs: list[Game]) -> list[GameOut]:
+async def to_out(docs: Sequence[GameFields]) -> list[GameOut]:
     ids = list({g.tournament_id for g in docs if g.tournament_id is not None})
     names = (
         {t.id: t.name for t in await Tournament.find({"_id": {"$in": ids}}).to_list()}
@@ -38,7 +25,6 @@ async def to_out(docs: list[Game]) -> list[GameOut]:
     for g in docs:
         row = GameOut.model_validate(g)
         row.tournament_name = names.get(g.tournament_id) if g.tournament_id else None
-        row.score = latest_score(g)
         out.append(row)
     return out
 
@@ -50,22 +36,24 @@ def involving(engine_ids: list[UUID]) -> Or:
     )
 
 
-async def recent_games(engine_ids: list[UUID], limit: int = 20) -> list[Game]:
+async def recent_games(engine_ids: list[UUID], limit: int = 20) -> list[GameSummary]:
     if not engine_ids:
         return []
     return (
         await Game.find(involving(engine_ids))
         .sort("-created_at")
         .limit(limit)
+        .project(GameSummary)
         .to_list()
     )
 
 
-async def list_games(limit: int) -> list[Game]:
+async def list_games(limit: int) -> list[GameSummary]:
     """Every playing game, then the `limit` most recently finished ones."""
     playing = (
         await Game.find(Game.status == schemas.GameStatus.PLAYING)
         .sort("-created_at")
+        .project(GameSummary)
         .to_list()
     )
     finished = (
@@ -74,6 +62,7 @@ async def list_games(limit: int) -> list[Game]:
         )
         .sort("-ended_at")
         .limit(limit)
+        .project(GameSummary)
         .to_list()
     )
     return playing + finished
@@ -90,7 +79,12 @@ async def game_detail(game_id: UUID) -> GameDetailOut:
     doc = await get_game(game_id)
     [row] = await to_out([doc])
     detail = GameDetailOut.model_validate(
-        {**row.model_dump(), "evals": doc.evals, "uci_tail": doc.uci_tail}
+        {
+            **row.model_dump(),
+            "pgn": doc.pgn,
+            "evals": doc.evals,
+            "uci_tail": doc.uci_tail,
+        }
     )
     if doc.runner_id is not None:
         runner = await Runner.get(doc.runner_id)

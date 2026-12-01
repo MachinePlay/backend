@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.books import service as books
 from app.config import settings
 from app.fields import TimeControl
+from app.games.models import Score
 from app.ratings.models import Rating, RatingChange
 
 
@@ -28,13 +29,6 @@ class StartGameResponse(BaseModel):
     black: UUID
 
 
-class Score(BaseModel):
-    """An eval in White's frame: exactly one of `cp` and `mate` is set."""
-
-    cp: int | None = None
-    mate: int | None = None
-
-
 class GameOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -52,7 +46,6 @@ class GameOut(BaseModel):
     reason: str | None = None
     moves: list[str]
     fen: str
-    pgn: str | None
     white_clock: float
     black_clock: float
     tc: str
@@ -67,15 +60,16 @@ class GameOut(BaseModel):
     # `book_plies`: how many leading `moves` came from the book.
     book: str | None = None
     book_plies: int = 0
-    # The latest scored search, for list views without `evals`.
+    # The latest scored search.
     score: Score | None = None
     created_at: datetime
     ended_at: datetime | None
 
 
 class GameDetailOut(GameOut):
-    """GameOut plus the per-ply analysis, too big for list responses."""
+    """GameOut plus what is too big for list responses."""
 
+    pgn: str | None = None
     # Parallel to `moves`.
     evals: list[SearchInfo | None] = []
     # Empty while the game is live; the SSE stream carries the transcript.

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from beanie import Link
 from machineplay.schemas import GameStatus, SearchInfo, UciLine
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
 from app.documents import UUIDDocument, ref_id, utcnow
@@ -15,7 +15,33 @@ from app.tournaments.models import Tournament
 from app.users.models import User
 
 
-class Game(UUIDDocument):
+class Score(BaseModel):
+    """An eval in White's frame: exactly one of `cp` and `mate` is set."""
+
+    cp: int | None = None
+    mate: int | None = None
+
+
+def score_at(info: SearchInfo | None, ply: int) -> Score | None:
+    if info is None:
+        return None
+    # Even plies are White's moves; UCI scores from the mover's side.
+    sign = 1 if ply % 2 == 0 else -1
+    if info.score_mate is not None:
+        return Score(mate=sign * info.score_mate)
+    if info.score_cp is not None:
+        return Score(cp=sign * info.score_cp)
+    return None
+
+
+def latest_score(evals: list[SearchInfo | None]) -> Score | None:
+    scores = (score_at(evals[ply], ply) for ply in reversed(range(len(evals))))
+    return next((score for score in scores if score is not None), None)
+
+
+class GameFields(BaseModel):
+    """What lists show of a game."""
+
     white: Link[Engine]
     black: Link[Engine]
     white_name: str
@@ -35,7 +61,6 @@ class Game(UUIDDocument):
     tournament_seq: int | None = None
     # Copied from the tournament, so the unrated-games query needs no join.
     rated: bool = False
-    rated_at: datetime | None = None
     white_rating: RatingChange | None = None
     black_rating: RatingChange | None = None
     # The dealt line itself, not a (book, index) reference, so the game still
@@ -48,12 +73,9 @@ class Game(UUIDDocument):
     # "time forfeit", "cancelled", "runner disconnected", …; None for a plain finish.
     reason: str | None = None
     moves: list[str] = Field(default_factory=list)
-    # Parallel to `moves`; None where the engine said nothing scoreable.
-    evals: list[SearchInfo | None] = Field(default_factory=list)
-    # The live stream carries the full UCI transcript; only this tail is kept.
-    uci_tail: list[UciLine] = Field(default_factory=list)
+    # The latest scored entry of `evals`, stored so lists needn't load them.
+    score: Score | None = None
     fen: str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-    pgn: str | None = None
     white_clock: float = 0.0
     black_clock: float = 0.0
     created_at: datetime = Field(default_factory=utcnow)
@@ -92,6 +114,21 @@ class Game(UUIDDocument):
     def book_plies(self) -> int:
         """How many leading `moves` came from the book."""
         return len(self.opening_moves)
+
+
+class GameSummary(GameFields):
+    """A projection of Game without its bulk, for list queries."""
+
+    id: UUID = Field(alias="_id")
+
+
+class Game(UUIDDocument, GameFields):
+    rated_at: datetime | None = None
+    # Parallel to `moves`; None where the engine said nothing scoreable.
+    evals: list[SearchInfo | None] = Field(default_factory=list)
+    # The live stream carries the full UCI transcript; only this tail is kept.
+    uci_tail: list[UciLine] = Field(default_factory=list)
+    pgn: str | None = None
 
     class Settings:
         # Side indexes cover the engine game stats, the runner one its game

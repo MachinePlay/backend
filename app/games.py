@@ -72,16 +72,18 @@ async def to_out(docs: list[Game]) -> list[GameOut]:
     return out
 
 
+def involving(engine_ids: list[UUID]) -> Or:
+    """Filter for games with any of these engines on either side."""
+    return Or(
+        In(ref_field(Game.white), engine_ids), In(ref_field(Game.black), engine_ids)
+    )
+
+
 async def recent_games(engine_ids: list[UUID], limit: int = 20) -> list[Game]:
     if not engine_ids:
         return []
     return (
-        await Game.find(
-            Or(
-                In(ref_field(Game.white), engine_ids),
-                In(ref_field(Game.black), engine_ids),
-            )
-        )
+        await Game.find(involving(engine_ids))
         .sort("-created_at")
         .limit(limit)
         .to_list()

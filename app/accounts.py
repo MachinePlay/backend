@@ -13,7 +13,7 @@ from uuid import UUID
 from beanie.operators import In, Or
 from machineplay.schemas import GameStatus, StopGame
 
-from app import engines, runners, streaming, tournaments
+from app import engines, games, runners, streaming, tournaments
 from app.models import (
     ApiToken,
     Engine,
@@ -91,8 +91,7 @@ async def _abort_active_games(engine_ids: list[UUID], runner_ids: list[UUID]) ->
     """Pending or playing games of the account's engines or on its runners."""
     active = await Game.find(
         Or(
-            In(ref_field(Game.white), engine_ids),
-            In(ref_field(Game.black), engine_ids),
+            games.involving(engine_ids),
             In(ref_field(Game.runner), runner_ids),
         ),
         In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),

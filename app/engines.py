@@ -442,7 +442,7 @@ async def delete_engine(user: User, engine: Engine) -> None:
     Refused while it has games pending or playing."""
     _require_owner(user, engine, "delete an engine")
     active = await Game.find(
-        Or(ref_field(Game.white) == engine.id, ref_field(Game.black) == engine.id),
+        games.involving([engine.id]),
         In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
     ).count()
     if active:
@@ -451,38 +451,32 @@ async def delete_engine(user: User, engine: Engine) -> None:
             "cancel them or wait for them to finish"
         )
 
-    of_engine = ref_field(EngineVersion.engine) == engine.id
-    versions = await EngineVersion.find(of_engine).to_list()
-    await EngineVersion.find(of_engine).delete()
-    await engine.delete()
-    logger.info(
-        "deleted engine %s/%s id=%s (%d versions)",
-        engine.owner_login,
-        engine.name,
-        engine.id,
-        len(versions),
-    )
-    await _delete_manifests(versions)
+    await _delete_engines([engine])
 
 
-async def delete_owned_engines(user: User) -> int:
+async def delete_owned_engines(user: User) -> None:
     """Account deletion's unchecked `delete_engine`: the caller has already
     ended the account's active games."""
-    owned = await Engine.find(ref_field(Engine.owner) == user.id).to_list()
-    if not owned:
-        return 0
-    of_engines = In(ref_field(EngineVersion.engine), [e.id for e in owned])
+    await _delete_engines(
+        await Engine.find(ref_field(Engine.owner) == user.id).to_list()
+    )
+
+
+async def _delete_engines(engines: list[Engine]) -> None:
+    ids = [e.id for e in engines]
+    of_engines = In(ref_field(EngineVersion.engine), ids)
     versions = await EngineVersion.find(of_engines).to_list()
     await EngineVersion.find(of_engines).delete()
-    await Engine.find(ref_field(Engine.owner) == user.id).delete()
-    logger.info(
-        "deleted %d engine(s) and %d version(s) owned by %s",
-        len(owned),
-        len(versions),
-        user.login,
-    )
+    await Engine.find(In(Engine.id, ids)).delete()
+    for e in engines:
+        logger.info(
+            "deleted engine %s/%s id=%s (%d versions)",
+            e.owner_login,
+            e.name,
+            e.id,
+            sum(ref_id(v.engine) == e.id for v in versions),
+        )
     await _delete_manifests(versions)
-    return len(owned)
 
 
 async def register_version(

@@ -2,6 +2,7 @@ import asyncio
 import logging
 from uuid import UUID
 
+from beanie.operators import In
 from machineplay.schemas import GameEndEvent, GameStatus
 
 from app.documents import ref_field, utcnow
@@ -52,16 +53,25 @@ async def _next_pending(tour: Tournament, limit: int) -> list[Game]:
     )
 
 
+async def _versions_of(pending: list[Game]) -> dict[UUID, EngineVersion]:
+    ids = {
+        vid for doc in pending for vid in (doc.white_version_id, doc.black_version_id)
+    }
+    versions = await EngineVersion.find(In(EngineVersion.id, list(ids))).to_list()
+    return {v.id: v for v in versions}
+
+
 async def _dispatch_pending(conn: RunnerConnection, tour: Tournament) -> None:
     while not conn.is_full():
         pending = await _next_pending(tour, conn.max_games - conn.active_games)
         if not pending:
             return
+        versions = await _versions_of(pending)
         for doc in pending:
             if conn.is_full():
                 break
-            wv = await EngineVersion.get(doc.white_version_id)
-            bv = await EngineVersion.get(doc.black_version_id)
+            wv = versions.get(doc.white_version_id)
+            bv = versions.get(doc.black_version_id)
             if wv is None or bv is None:
                 await mark_aborted(doc, "engine version missing")
                 continue

@@ -420,6 +420,47 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
         _cleanup(conn2 if conn2 is not None else conn)
 
 
+async def test_version_deleted_during_a_restart_aborts_only_its_games(
+    manifest_deletes: list[tuple[str, str]],
+) -> None:
+    user = await User(github_id=5, login="erin").insert()
+    a, b, c = [await _engine(user, n) for n in ("a", "b", "c")]
+    conn = await _online_runner(user, max_games=3)
+    conn2: connections.RunnerConnection | None = None
+    try:
+        tour = await tournaments.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="restart",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=_entries(a, b, c),
+                games_per_pairing=1,
+                runner_id=conn.runner_id,
+            ),
+        )
+        # A restart aborts games without running hooks, so nothing is PENDING
+        # and the delete is allowed.
+        _cleanup(conn)
+        await lifecycle.abort_orphan_games()
+        version = await engines.resolve_version(c, None)
+        await engines.delete_version(user, c, version.id)
+
+        conn2 = connections.mark_online(conn.runner_id, max_games=3)
+        await connections.notify_connected(conn.runner_id)
+
+        docs = await Game.find(ref_field(Game.tournament) == tour.id).to_list()
+        assert len(docs) == 3
+        for doc in docs:
+            if c.id in (doc.white_id, doc.black_id):
+                assert doc.status == GameStatus.ABORTED
+                assert doc.reason == "engine version missing"
+            else:
+                assert doc.status == GameStatus.PLAYING
+        assert conn2.active_games == 1
+    finally:
+        _cleanup(conn2 if conn2 is not None else conn)
+
+
 async def test_standings_score_and_order() -> None:
     user = await User(github_id=6, login="fran").insert()
     e1 = await _engine(user, "winner")

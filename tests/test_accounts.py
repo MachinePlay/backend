@@ -6,24 +6,21 @@ from httpx import ASGITransport, AsyncClient
 from itsdangerous import TimestampSigner
 from machineplay.schemas import GameEndEvent, GameStatus, StopGame
 
-from app import runners, streaming, tournaments
-from app.accounts import DELETED_LOGIN, REASON
-from app.auth import mint_token
+from app.auth.models import ApiToken
+from app.auth.tokens import mint_token
 from app.config import settings
+from app.documents import ref_field
+from app.engines.models import Engine, EngineVersion
+from app.games.models import Game
 from app.main import app
-from app.models import (
-    ApiToken,
-    Engine,
-    EngineVersion,
-    Game,
-    Runner,
-    Tournament,
-    TournamentFormat,
-    TournamentStatus,
-    User,
-    ref_field,
-)
-from app.schemas import TournamentCreateRequest, TournamentEntry
+from app.runners import connections
+from app.runners.models import Runner
+from app.streaming import lifecycle, streams
+from app.tournaments import service as tournaments
+from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
+from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
+from app.users.deletion import DELETED_LOGIN, REASON
+from app.users.models import User
 from tests import factories
 
 
@@ -58,7 +55,9 @@ async def _engine(user: User, name: str, digest: str | None = None) -> Engine:
     return engine
 
 
-async def _online_runner(user: User, max_games: int = 2) -> runners.RunnerConnection:
+async def _online_runner(
+    user: User, max_games: int = 2
+) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(),
         owner=user,
@@ -66,17 +65,17 @@ async def _online_runner(user: User, max_games: int = 2) -> runners.RunnerConnec
         name="box",
         max_games=max_games,
     ).insert()
-    return runners.mark_online(doc.id, max_games=max_games)
+    return connections.mark_online(doc.id, max_games=max_games)
 
 
-def _cleanup(conn: runners.RunnerConnection) -> None:
+def _cleanup(conn: connections.RunnerConnection) -> None:
     for game_id in conn.game_ids():
-        streaming.game_registry.unregister(game_id)
-    runners.mark_offline(conn)
+        streams.game_registry.unregister(game_id)
+    connections.mark_offline(conn)
 
 
 async def _tournament(
-    creator: User, conn: runners.RunnerConnection, *entrants: Engine
+    creator: User, conn: connections.RunnerConnection, *entrants: Engine
 ) -> Tournament:
     return await tournaments.create_tournament(
         creator,
@@ -156,7 +155,7 @@ async def test_delete_account_keeps_played_history(
             ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert played is not None
-        await streaming.finish_game(
+        await lifecycle.finish_game(
             played.id,
             GameEndEvent(
                 result="1-0", pgn="1. e4 1-0", status=GameStatus.ENDED, reason="normal"
@@ -265,7 +264,7 @@ async def test_delete_account_stops_someone_elses_tournament_on_its_runner(
         _cleanup(conn)
 
     # The runner is offline and unschedulable the moment its record is gone.
-    assert runners.find_online(conn.runner_id) is None
+    assert connections.find_online(conn.runner_id) is None
     # Bob keeps everything of his own.
     assert await User.get(bob.id) is not None
     assert await Engine.find(ref_field(Engine.owner) == bob.id).count() == 2

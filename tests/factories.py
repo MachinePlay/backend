@@ -1,7 +1,8 @@
 from typing import Any
 from uuid import uuid4
 
-from app.models import Engine, EngineVersion, Game
+from app.engines.models import Engine, EngineVersion
+from app.games.models import Game
 
 
 def game(white: Engine, black: Engine | None = None, /, **fields: Any) -> Game:

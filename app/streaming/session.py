@@ -6,9 +6,10 @@ import logging
 from fastapi import WebSocket, WebSocketDisconnect
 from machineplay import schemas
 
-from app import auth, runners
+from app.auth import tokens
 from app.exceptions import NotFoundError
-from app.schemas import RunnerLiveEvent
+from app.runners import connections, service as runners
+from app.runners.schemas import RunnerLiveEvent
 from app.streaming.lifecycle import abort_game, finish_game, persist_event
 from app.streaming.streams import game_registry, live_stream, runner_stream
 
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 async def runner_session(ws: WebSocket) -> None:
     # Authenticate before accept, so a bad token is a 403, not a closed socket.
-    user = await auth.user_from_auth_header(ws.headers.get("Authorization", ""))
+    user = await tokens.user_from_auth_header(ws.headers.get("Authorization", ""))
     if user is None:
         logger.warning("runner WS rejected: missing/invalid bearer token")
         await ws.close(code=1008)
@@ -34,8 +35,8 @@ async def runner_session(ws: WebSocket) -> None:
         await ws.close(code=1008)
         return
 
-    runner = runners.mark_online(intro.runner_id, intro.max_games)
-    runner_stream.broadcast(runners.live_event(runner))
+    runner = connections.mark_online(intro.runner_id, intro.max_games)
+    runner_stream.broadcast(connections.live_event(runner))
     logger.info(
         "runner connected id=%s name=%s owner=%s max_games=%d",
         intro.runner_id,
@@ -44,7 +45,7 @@ async def runner_session(ws: WebSocket) -> None:
         intro.max_games,
     )
     # Tournaments enqueue their pending pairings; the sender drains them below.
-    await runners.notify_connected(intro.runner_id)
+    await connections.notify_connected(intro.runner_id)
 
     async def receiver() -> None:
         while True:
@@ -72,7 +73,7 @@ async def runner_session(ws: WebSocket) -> None:
                     await live_stream.broadcast(game_id, event)
                 case schemas.Telemetry() as telemetry:
                     runner.update_telemetry(telemetry)
-                    runner_stream.broadcast(runners.live_event(runner))
+                    runner_stream.broadcast(connections.live_event(runner))
                 case schemas.Introduction():
                     logger.warning("unexpected duplicate intro from runner")
 
@@ -98,7 +99,7 @@ async def runner_session(ws: WebSocket) -> None:
         send_task.cancel()
         # Offline first, so nothing new is scheduled onto it. A runner that
         # already reconnected stays online.
-        went_offline = runners.mark_offline(runner)
+        went_offline = connections.mark_offline(runner)
         if went_offline:
             runner_stream.broadcast(
                 RunnerLiveEvent(

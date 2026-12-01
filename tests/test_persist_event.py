@@ -4,8 +4,10 @@ import pytest
 from machineplay import schemas
 from machineplay.schemas import GameStatus
 
-from app.models import Engine, Game, User
-from app.streaming import persist_event
+from app.engines.models import Engine
+from app.games.models import Game
+from app.streaming.lifecycle import persist_event
+from app.users.models import User
 from tests import factories
 
 

@@ -1,8 +1,9 @@
 # Game streaming
 
 How a move gets from an engine to a browser, what breaks on the way, and what we
-do about it. Read this before touching `app/streaming/`, `app/runners.py`,
-`app/tournaments.py` dispatch, or the runner's `client.py` / `game.py`.
+do about it. Read this before touching `app/streaming/`,
+`app/runners/connections.py`, `app/tournaments/dispatch.py`, or the runner's
+`client.py` / `game.py`.
 
 - [1. The shape](#1-the-shape)
 - [2. Who owns what](#2-who-owns-what)

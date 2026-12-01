@@ -5,11 +5,15 @@ from httpx import ASGITransport, AsyncClient
 from machineplay import schemas as ws_schemas
 from machineplay.schemas import HardwareInfo
 
-from app import runners, streaming
-from app.auth import mint_token
+from app.auth.tokens import mint_token
+from app.engines.models import Engine
+from app.games.models import Game
 from app.main import app
-from app.models import Engine, Game, Runner, User
-from app.schemas import RunnerUpdateRequest
+from app.runners import connections, service as runners
+from app.runners.models import Runner
+from app.runners.schemas import RunnerUpdateRequest
+from app.streaming import lifecycle, session, streams
+from app.users.models import User
 from tests import factories
 
 _HW = HardwareInfo(
@@ -39,7 +43,7 @@ async def test_list_runners_online_status() -> None:
     assert row["active_games"] == 0
 
     # A live connection flips it online.
-    conn = runners.mark_online(doc.id, max_games=4)
+    conn = connections.mark_online(doc.id, max_games=4)
     try:
         async with _client() as client:
             resp = await client.get("/runners")
@@ -47,23 +51,23 @@ async def test_list_runners_online_status() -> None:
         assert row["online"] is True
         assert row["max_games"] == 4
     finally:
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_stale_connection_cleanup_keeps_reconnected_runner_online() -> None:
     """A runner that reconnects before its old session's cleanup runs must stay
     online: the stale session's mark_offline must not pop the new connection."""
     runner_id = uuid4()
-    old = runners.mark_online(runner_id, max_games=4)
-    new = runners.mark_online(runner_id, max_games=4)  # reconnect supersedes
+    old = connections.mark_online(runner_id, max_games=4)
+    new = connections.mark_online(runner_id, max_games=4)  # reconnect supersedes
 
-    assert runners.mark_offline(old) is False  # stale cleanup is a no-op
-    assert runners.get_online(runner_id) is new
-    assert runners.is_current(new)
-    assert not runners.is_current(old)
+    assert connections.mark_offline(old) is False  # stale cleanup is a no-op
+    assert connections.get_online(runner_id) is new
+    assert connections.is_current(new)
+    assert not connections.is_current(old)
 
-    assert runners.mark_offline(new) is True
-    assert not runners.is_current(new)
+    assert connections.mark_offline(new) is True
+    assert not connections.is_current(new)
 
 
 async def test_get_runner_detail() -> None:
@@ -221,11 +225,11 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
         f"Bearer {token}",
     )
 
-    feed = streaming.runner_stream.subscribe()
+    feed = streams.runner_stream.subscribe()
     try:
-        await streaming.runner_session(ws)  # type: ignore[arg-type]
+        await session.runner_session(ws)  # type: ignore[arg-type]
     finally:
-        streaming.runner_stream.unsubscribe(feed)
+        streams.runner_stream.unsubscribe(feed)
 
     # Static hardware is persisted on the durable doc (survives offline).
     doc = await Runner.get(runner_id)
@@ -243,7 +247,7 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
     ]
 
     # Runner went offline, so it no longer appears in the live snapshot.
-    assert runner_id not in {e.runner_id for e in runners.live_snapshot()}
+    assert runner_id not in {e.runner_id for e in connections.live_snapshot()}
 
 
 async def _playing_game(owner: User) -> Game:
@@ -257,7 +261,7 @@ async def test_runner_ws_ignores_events_for_foreign_games() -> None:
     token = await mint_token(owner)
     game = await _playing_game(owner)
     # The game is live, but scheduled on some *other* runner.
-    streaming.game_registry.register_game(game.id)
+    streams.game_registry.register_game(game.id)
 
     intro = ws_schemas.Introduction(
         runner_id=uuid4(), name="ivan-box", max_games=4, hardware=_HW
@@ -270,37 +274,37 @@ async def test_runner_ws_ignores_events_for_foreign_games() -> None:
         [intro.model_dump_json(), foreign_end.model_dump_json()], f"Bearer {token}"
     )
     try:
-        await streaming.runner_session(ws)  # type: ignore[arg-type]
+        await session.runner_session(ws)  # type: ignore[arg-type]
 
         refreshed = await Game.get(game.id)
         assert refreshed is not None
         assert refreshed.status == ws_schemas.GameStatus.PLAYING
         assert refreshed.pgn is None
     finally:
-        streaming.game_registry.unregister(game.id)
+        streams.game_registry.unregister(game.id)
 
 
 async def test_finish_game_persists_frees_slot_and_notifies_hooks() -> None:
     owner = await User(github_id=32, login="judy").insert()
     game = await _playing_game(owner)
-    conn = runners.mark_online(uuid4(), max_games=2)
+    conn = connections.mark_online(uuid4(), max_games=2)
     conn.track_game(game.id)
-    streaming.game_registry.register_game(game.id)
+    streams.game_registry.register_game(game.id)
 
     seen: list[tuple[object, str | None]] = []
 
     async def hook(game_id: object, event: ws_schemas.GameEndEvent) -> None:
         seen.append((game_id, event.reason))
 
-    streaming.on_game_finished(hook)
+    lifecycle.on_game_finished(hook)
     try:
-        await streaming.finish_game(
+        await lifecycle.finish_game(
             game.id,
             ws_schemas.GameEndEvent(result="0-1", pgn="1. e4 0-1", reason="checkmate"),
         )
     finally:
-        streaming._game_finished_hooks.remove(hook)
-        runners.mark_offline(conn)
+        lifecycle._game_finished_hooks.remove(hook)
+        connections.mark_offline(conn)
 
     refreshed = await Game.get(game.id)
     assert refreshed is not None

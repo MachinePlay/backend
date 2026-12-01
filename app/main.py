@@ -8,10 +8,25 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import books, db, ratings, registry, streaming
+from app import db
+from app.auth.router import router as auth_router
+from app.books import service as books
+from app.books.router import router as books_router
 from app.config import settings
+from app.engines.router import router as engines_router
 from app.exceptions import AppException
-from app.routes import router
+from app.games.router import router as games_router
+from app.ratings import service as ratings
+from app.ratings.router import router as ratings_router
+from app.registry import service as registry
+from app.registry.router import router as registry_router
+from app.runners import connections
+from app.runners.router import router as runners_router
+from app.streaming import lifecycle
+from app.streaming.router import router as streaming_router
+from app.tournaments import dispatch
+from app.tournaments.router import router as tournaments_router
+from app.users.router import router as users_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -20,15 +35,22 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def register_hooks() -> None:
+    lifecycle.on_game_finished(ratings.on_game_finished)
+    lifecycle.on_game_finished(dispatch.on_game_finished)
+    connections.on_runner_connected(dispatch.on_runner_connected)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     # A bad key should fail the deploy, not the first `docker push`. Dev runs an
     # open registry with no key.
     if settings.cookie_secure:
         registry.signer()
+    register_hooks()
     client = await db.connect()
     await books.seed()
-    await streaming.abort_orphan_games()
+    await lifecycle.abort_orphan_games()
     # Also the backfill: games that ended while no backend was rating them.
     rated = await ratings.rate_unrated()
     if rated:
@@ -54,7 +76,7 @@ registry and play games via
 browser over Server-Sent Events.
 """
 
-# Each `name` matches a router's `tags=[...]` in `app/routes.py`.
+# Each `name` matches some route's `tags`.
 TAGS_METADATA = [
     {
         "name": "Auth & account",
@@ -141,4 +163,13 @@ async def app_error_handler(request: Request, exc: AppException) -> JSONResponse
     )
 
 
-app.include_router(router)
+app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(registry_router)
+app.include_router(engines_router)
+app.include_router(games_router)
+app.include_router(runners_router)
+app.include_router(tournaments_router)
+app.include_router(books_router)
+app.include_router(ratings_router)
+app.include_router(streaming_router)

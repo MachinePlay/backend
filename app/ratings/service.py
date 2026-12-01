@@ -15,16 +15,11 @@ from machineplay.schemas import GameEndEvent, GameStatus
 from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
-from app import glicko2, streaming
-from app.models import (
-    EngineVersion,
-    Game,
-    Rating,
-    RatingCategory,
-    RatingChange,
-    ref_id,
-    utcnow,
-)
+from app.documents import ref_id, utcnow
+from app.engines.models import EngineVersion
+from app.games.models import Game
+from app.ratings import glicko2
+from app.ratings.models import Rating, RatingCategory, RatingChange
 
 logger = logging.getLogger(__name__)
 
@@ -151,9 +146,6 @@ async def _rate_unrated() -> int:
     return len(rows)
 
 
-async def _on_game_finished(game_id: UUID, event: GameEndEvent) -> None:
+async def on_game_finished(game_id: UUID, event: GameEndEvent) -> None:
     if event.status == GameStatus.ENDED:
         await rate_unrated()
-
-
-streaming.on_game_finished(_on_game_finished)

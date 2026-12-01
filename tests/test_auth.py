@@ -7,19 +7,15 @@ from uuid import uuid4
 from httpx import ASGITransport, AsyncClient
 from itsdangerous import TimestampSigner
 
-from app.auth import LAST_USED_THROTTLE, mint_token, user_from_token
+from app.auth.models import ApiToken
+from app.auth.tokens import LAST_USED_THROTTLE, mint_token, user_from_token
 from app.config import settings
+from app.documents import ref_field, utcnow
+from app.engines.models import Engine
 from app.main import app
-from app.models import (
-    ApiToken,
-    Engine,
-    Runner,
-    Tournament,
-    TournamentFormat,
-    User,
-    ref_field,
-    utcnow,
-)
+from app.runners.models import Runner
+from app.tournaments.models import Tournament, TournamentFormat
+from app.users.models import User
 from tests import factories
 
 

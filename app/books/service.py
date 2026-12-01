@@ -14,12 +14,12 @@ from pathlib import Path
 import chess
 import chess.polyglot
 
+from app.books.models import Book
 from app.exceptions import NotFoundError
-from app.models import Book
 
 logger = logging.getLogger(__name__)
 
-BOOKS_DIR = Path(__file__).resolve().parent.parent / "books"
+BOOKS_DIR = Path(__file__).resolve().parents[2] / "books"
 
 # Deep enough to reach a real opening, shallow enough to leave a game to play.
 PLIES = 8

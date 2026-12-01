@@ -1,0 +1,48 @@
+from datetime import datetime
+from typing import ClassVar
+
+from beanie import Link
+from pydantic import Field
+from pymongo import ASCENDING, IndexModel
+
+from app.documents import UUIDDocument, utcnow
+from app.ratings.models import Rating, RatingCategory
+from app.users.models import User
+
+
+class Engine(UUIDDocument):
+    name: str
+    description: str = ""
+    # Free-form keywords ("python", "mcts"), normalized in service.py.
+    tags: list[str] = Field(default_factory=list)
+    # owner_login is denormalized for display.
+    owner: Link[User]
+    owner_login: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        # The unique key is on the link's target id, stored at "owner.$id".
+        indexes: ClassVar[list[str | IndexModel]] = [
+            IndexModel([("owner.$id", ASCENDING), ("name", ASCENDING)], unique=True)
+        ]
+
+
+class EngineVersion(UUIDDocument):
+    engine: Link[Engine]
+    version: str
+    # The runner pulls `{registry_host}/{image_repository}@{image_digest}`,
+    # e.g. repository "alice/myengine".
+    image_repository: str
+    image_digest: str
+    size_bytes: int = 0
+    # Only categories the version has rated games in.
+    ratings: dict[RatingCategory, Rating] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=utcnow)
+
+    class Settings:
+        indexes: ClassVar[list[str | IndexModel]] = [
+            IndexModel(
+                [("engine.$id", ASCENDING), ("version", ASCENDING)], unique=True
+            ),
+            "created_at",
+        ]

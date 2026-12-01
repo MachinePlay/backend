@@ -1,9 +1,9 @@
 import pytest
 from pydantic import ValidationError
 
-from app import registry
 from app.config import Settings, settings
 from app.main import app, lifespan
+from app.registry import service as registry
 
 
 def test_secure_cookies_require_a_real_secret_key(

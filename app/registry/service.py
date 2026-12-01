@@ -21,8 +21,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 from app.config import settings
-from app.models import User, utcnow
-from app.schemas import RegistryTokenOut
+from app.documents import utcnow
+from app.registry.schemas import RegistryTokenOut
+from app.users.models import User
 
 logger = logging.getLogger(__name__)
 

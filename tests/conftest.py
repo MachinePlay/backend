@@ -5,7 +5,9 @@ import pytest
 from pymongo import AsyncMongoClient
 from testcontainers.mongodb import MongoDbContainer
 
-from app import books, db
+from app import db
+from app.books import service as books
+from app.main import register_hooks
 
 TEST_DB = "machineplay_test"
 
@@ -28,6 +30,11 @@ async def mongo_client(
         await client.close()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def hooks() -> None:
+    register_hooks()
+
+
 @pytest.fixture(autouse=True)
 async def clean_db(mongo_client: AsyncMongoClient[dict[str, Any]]) -> None:
     database = mongo_client[TEST_DB]
@@ -45,5 +52,5 @@ def manifest_deletes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     async def fake(repository: str, digest: str) -> None:
         calls.append((repository, digest))
 
-    monkeypatch.setattr("app.registry.delete_manifest", fake)
+    monkeypatch.setattr("app.registry.service.delete_manifest", fake)
     return calls

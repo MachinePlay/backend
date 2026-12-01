@@ -13,19 +13,19 @@ from uuid import UUID
 from beanie.operators import In, Or
 from machineplay.schemas import GameStatus, StopGame
 
-from app import engines, games, runners, streaming, tournaments
-from app.models import (
-    ApiToken,
-    Engine,
-    Game,
-    Runner as RunnerDoc,
-    Tournament,
-    TournamentStatus,
-    User,
-    ref_field,
-    utcnow,
-)
-from app.schemas import RunnerLiveEvent
+from app.auth.models import ApiToken
+from app.documents import ref_field, utcnow
+from app.engines import service as engines
+from app.engines.models import Engine
+from app.games import queries as game_queries
+from app.games.models import Game
+from app.runners import connections
+from app.runners.models import Runner
+from app.runners.schemas import RunnerLiveEvent
+from app.streaming import lifecycle, streams
+from app.tournaments import service as tournaments
+from app.tournaments.models import Tournament, TournamentStatus
+from app.users.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +47,7 @@ async def delete_account(user: User) -> None:
     await ApiToken.find(ref_field(ApiToken.user) == user.id).delete()
 
     owned_engines = await Engine.find(ref_field(Engine.owner) == user.id).to_list()
-    owned_runners = await RunnerDoc.find(
-        ref_field(RunnerDoc.owner) == user.id
-    ).to_list()
+    owned_runners = await Runner.find(ref_field(Runner.owner) == user.id).to_list()
     engine_ids = [e.id for e in owned_engines]
     runner_ids = [r.id for r in owned_runners]
 
@@ -57,7 +55,7 @@ async def delete_account(user: User) -> None:
     await _abort_active_games(engine_ids, runner_ids)
 
     await engines.delete_owned_engines(user)
-    await RunnerDoc.find(ref_field(RunnerDoc.owner) == user.id).delete()
+    await Runner.find(ref_field(Runner.owner) == user.id).delete()
     for runner_id in runner_ids:
         _drop_runner_connection(runner_id)
 
@@ -91,7 +89,7 @@ async def _abort_active_games(engine_ids: list[UUID], runner_ids: list[UUID]) ->
     """Pending or playing games of the account's engines or on its runners."""
     active = await Game.find(
         Or(
-            games.involving(engine_ids),
+            game_queries.involving(engine_ids),
             In(ref_field(Game.runner), runner_ids),
         ),
         In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
@@ -108,8 +106,8 @@ async def _end_game(game_id: UUID) -> None:
         return
     if doc.status == GameStatus.PLAYING:
         # As in `games.cancel_game`.
-        conn = runners.find_by_game(doc.id)
-        await streaming.abort_game(doc.id, reason=REASON)
+        conn = connections.find_by_game(doc.id)
+        await lifecycle.abort_game(doc.id, reason=REASON)
         if conn is not None:
             await conn.scheduled_commands.put(StopGame(game_id=doc.id))
         return
@@ -123,10 +121,10 @@ async def _end_game(game_id: UUID) -> None:
 def _drop_runner_connection(runner_id: UUID) -> None:
     """Take a deleted runner offline now: its socket may linger, and
     ``get_online`` would keep scheduling onto it."""
-    conn = runners.find_online(runner_id)
-    if conn is None or not runners.mark_offline(conn):
+    conn = connections.find_online(runner_id)
+    if conn is None or not connections.mark_offline(conn):
         return
-    streaming.runner_stream.broadcast(
+    streams.runner_stream.broadcast(
         RunnerLiveEvent(
             runner_id=runner_id, online=False, active_games=0, telemetry=None
         )

@@ -7,12 +7,12 @@ from uuid import UUID
 from machineplay import schemas
 from machineplay.schemas import GameStatus
 
-from app import runners
-from app.models import Game as GameDoc, utcnow
+from app.documents import utcnow
+from app.games.models import Game
+from app.runners import connections
 from app.streaming.streams import game_registry, live_stream
 
 logger = logging.getLogger(__name__)
-
 
 # Lets tournaments advance when a game ends.
 GameFinishedHook = Callable[[UUID, schemas.GameEndEvent], Awaitable[None]]
@@ -25,12 +25,12 @@ def on_game_finished(hook: GameFinishedHook) -> None:
 
 async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
     """Single terminal path for runner-reported ends and server-side aborts."""
-    runners.untrack_game(game_id)
+    connections.untrack_game(game_id)
     game = game_registry.unregister(game_id)
     await persist_event(game_id, event)
     if game is not None:
         if game.uci_lines:
-            await GameDoc.find_one(GameDoc.id == game_id).update(
+            await Game.find_one(Game.id == game_id).update(
                 {"$set": {"uci_tail": [line.model_dump() for line in game.uci_lines]}}
             )
         await game.broadcast(event)
@@ -44,10 +44,10 @@ async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
 
 async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
     """Abort a playing game; no-op for one that already ended."""
-    doc = await GameDoc.get(game_id)
+    doc = await Game.get(game_id)
     if doc is None or doc.status != GameStatus.PLAYING:
         game_registry.unregister(game_id)
-        runners.untrack_game(game_id)
+        connections.untrack_game(game_id)
         return
     logger.info("aborting game=%s (%s)", game_id, reason)
     await finish_game(
@@ -61,7 +61,7 @@ async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
 async def abort_orphan_games() -> None:
     """Abort games left PLAYING by a backend restart. PENDING ones are left for
     their tournament to dispatch."""
-    orphans = await GameDoc.find(GameDoc.status == GameStatus.PLAYING).to_list()
+    orphans = await Game.find(Game.status == GameStatus.PLAYING).to_list()
     for doc in orphans:
         doc.status = GameStatus.ABORTED
         doc.result = "*"
@@ -109,6 +109,6 @@ async def persist_event(game_id: UUID, event: schemas.GameStreamEvent) -> None:
                 set_fields["pgn"] = pgn
             update["$set"] = set_fields
 
-    result = await GameDoc.find_one(GameDoc.id == game_id).update(update)
+    result = await Game.find_one(Game.id == game_id).update(update)
     if result.matched_count == 0:
         logger.warning("event for unknown game_id=%s", game_id)

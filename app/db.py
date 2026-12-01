@@ -4,17 +4,14 @@ from typing import Any
 from beanie import init_beanie
 from pymongo import AsyncMongoClient
 
+from app.auth.models import ApiToken
+from app.books.models import Book
 from app.config import settings
-from app.models import (
-    ApiToken,
-    Book,
-    Engine,
-    EngineVersion,
-    Game,
-    Runner,
-    Tournament,
-    User,
-)
+from app.engines.models import Engine, EngineVersion
+from app.games.models import Game
+from app.runners.models import Runner
+from app.tournaments.models import Tournament
+from app.users.models import User
 
 DOCUMENT_MODELS = [
     Book,

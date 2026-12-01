@@ -7,15 +7,16 @@ from uuid import UUID
 
 from machineplay import schemas
 
-from app import runners
 from app.exceptions import NotFoundError
-from app.models import Game as GameDoc
-from app.schemas import LiveStreamEvent, RunnerLiveEvent
+from app.games.models import Game
+from app.runners import connections
+from app.runners.schemas import RunnerLiveEvent
+from app.streaming.schemas import LiveStreamEvent
 from app.streaming.streams import (
-    _snapshot_event,
     game_registry,
     live_stream,
     runner_stream,
+    snapshot_event,
 )
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[schemas.GameStreamEv
         game = game_registry.get_game(game_id)
     except NotFoundError:
         # Not live anymore: a finished game gets a single end event, not a 404.
-        doc = await GameDoc.get(game_id)
+        doc = await Game.get(game_id)
         if doc is None:
             raise
         yield schemas.GameEndEvent(result=doc.result, pgn=doc.pgn)
@@ -37,11 +38,11 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[schemas.GameStreamEv
     try:
         # Subscribe, then snapshot: the receiver writes the DB before
         # broadcasting, so queued events up to the snapshot's ply are dupes.
-        doc = await GameDoc.get(game_id)
+        doc = await Game.get(game_id)
         snapshot_ply = -1
         if doc is not None:
             snapshot_ply = len(doc.moves)
-            yield _snapshot_event(doc)
+            yield snapshot_event(doc)
         if game.uci_lines:
             yield schemas.UciLogEvent(lines=list(game.uci_lines))
 
@@ -79,7 +80,7 @@ async def runner_event_stream() -> AsyncIterator[RunnerLiveEvent]:
     deliver a runner twice; the client merges by id."""
     q = runner_stream.subscribe()
     try:
-        for event in runners.live_snapshot():
+        for event in connections.live_snapshot():
             yield event
         while True:
             yield await q.get()

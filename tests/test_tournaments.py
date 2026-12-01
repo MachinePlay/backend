@@ -6,27 +6,29 @@ import pytest
 from bson import DBRef
 from machineplay.schemas import GameEndEvent, GameStatus
 
-from app import books, engines, runners, streaming, tournaments
+from app.books import service as books
+from app.books.models import Book
+from app.documents import ref_field, ref_id, utcnow
+from app.engines import service as engines
+from app.engines.models import Engine, EngineVersion
 from app.exceptions import ConflictError, ForbiddenError, NotFoundError
-from app.models import (
-    Book,
-    Engine,
-    EngineVersion,
-    Game,
-    Runner,
-    Tournament,
-    TournamentFormat,
-    TournamentStatus,
-    User,
-    ref_field,
-    ref_id,
-    utcnow,
+from app.games.models import Game
+from app.runners import connections
+from app.runners.models import Runner
+from app.streaming import lifecycle, streams
+from app.tournaments import (
+    pairings,
+    queries as tournament_queries,
+    service as tournaments,
+    standings,
 )
-from app.schemas import TournamentCreateRequest, TournamentEntry
+from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
+from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
+from app.users.models import User
 
 
 def test_round_robin_order_covers_every_pair_both_colors() -> None:
-    order = tournaments.round_robin_order(3, 2)
+    order = pairings.round_robin_order(3, 2)
     # 3 unordered pairs, each played twice.
     assert len(order) == 6
     # Each unordered pair appears once with each color assignment.
@@ -39,13 +41,13 @@ def test_round_robin_order_covers_every_pair_both_colors() -> None:
 
 
 def test_round_robin_single_game_per_pairing() -> None:
-    order = tournaments.round_robin_order(4, 1)
+    order = pairings.round_robin_order(4, 1)
     assert len(order) == 6  # 4*3/2
     assert all(p.white != p.black for p in order)
 
 
 def test_gauntlet_order_head_plays_everyone() -> None:
-    order = tournaments.gauntlet_order(4, 0, 2)
+    order = pairings.gauntlet_order(4, 0, 2)
     # head (index 0) vs the other 3, twice each.
     assert len(order) == 6
     assert all(0 in (p.white, p.black) for p in order)
@@ -57,8 +59,8 @@ def test_gauntlet_order_head_plays_everyone() -> None:
 def test_colour_reversed_twins_share_an_opening() -> None:
     """The point of the book: a pairing's two games start from the same line,
     one from each side, so a lopsided opening cancels instead of counting."""
-    order = tournaments.round_robin_order(3, 4)
-    by_pairing: dict[frozenset[int], list[tournaments.Pairing]] = {}
+    order = pairings.round_robin_order(3, 4)
+    by_pairing: dict[frozenset[int], list[pairings.Pairing]] = {}
     for pairing in order:
         by_pairing.setdefault(frozenset((pairing.white, pairing.black)), []).append(
             pairing
@@ -71,7 +73,7 @@ def test_colour_reversed_twins_share_an_opening() -> None:
 
 
 def test_gauntlet_openings_pair_by_round() -> None:
-    order = tournaments.gauntlet_order(3, 0, 4)
+    order = pairings.gauntlet_order(3, 0, 4)
     per_opponent = [p for p in order if 1 in (p.white, p.black)]
     assert [p.opening for p in per_opponent] == [0, 0, 1, 1]
 
@@ -91,7 +93,7 @@ def _entries(*engines: Engine) -> list[TournamentEntry]:
     return [TournamentEntry(engine_id=e.id) for e in engines]
 
 
-async def _online_runner(user: User, max_games: int) -> runners.RunnerConnection:
+async def _online_runner(user: User, max_games: int) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(),
         owner=user,
@@ -99,13 +101,13 @@ async def _online_runner(user: User, max_games: int) -> runners.RunnerConnection
         name="box",
         max_games=max_games,
     ).insert()
-    return runners.mark_online(doc.id, max_games=max_games)
+    return connections.mark_online(doc.id, max_games=max_games)
 
 
-def _cleanup(conn: runners.RunnerConnection) -> None:
+def _cleanup(conn: connections.RunnerConnection) -> None:
     for game_id in conn.game_ids():
-        streaming.game_registry.unregister(game_id)
-    runners.mark_offline(conn)
+        streams.game_registry.unregister(game_id)
+    connections.mark_offline(conn)
 
 
 async def test_create_round_robin_dispatches_up_to_capacity() -> None:
@@ -239,7 +241,7 @@ async def test_same_engine_two_versions_are_distinct_participants() -> None:
         )
         assert len(tour.participants) == 2
         # Distinct standings rows keyed by version, same engine name.
-        detail = await tournaments.tournament_detail(tour.id)
+        detail = await tournament_queries.tournament_detail(tour.id)
         assert len(detail.standings) == 2
         assert {s.version_name for s in detail.standings} == {"v1", "v2"}
         assert {s.engine_name for s in detail.standings} == {"a"}
@@ -335,7 +337,7 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
         assert first is not None
 
         # Finishing it should free the slot and dispatch the pending game.
-        await streaming.finish_game(
+        await lifecycle.finish_game(
             first.id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
         )
         assert conn.active_games == 1
@@ -353,7 +355,7 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
             ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert second is not None
-        await streaming.finish_game(
+        await lifecycle.finish_game(
             second.id, GameEndEvent(result="0-1", status=GameStatus.ENDED)
         )
         refreshed = await Tournament.get(tour.id)
@@ -369,7 +371,7 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     runner_id = conn.runner_id
-    conn2: runners.RunnerConnection | None = None
+    conn2: connections.RunnerConnection | None = None
     try:
         tour = await tournaments.create_tournament(
             user,
@@ -388,8 +390,8 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
 
         # Simulate a disconnect: the runner goes offline, then its in-flight
         # game is aborted (as the WS session does on disconnect).
-        runners.mark_offline(conn)
-        await streaming.finish_game(
+        connections.mark_offline(conn)
+        await lifecycle.finish_game(
             playing.id,
             GameEndEvent(
                 result="*",
@@ -407,8 +409,8 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
         assert refreshed.status == TournamentStatus.RUNNING
 
         # The runner reconnects: the connect hook resumes dispatch.
-        conn2 = runners.mark_online(runner_id, max_games=1)
-        await runners.notify_connected(runner_id)
+        conn2 = connections.mark_online(runner_id, max_games=1)
+        await connections.notify_connected(runner_id)
         resumed = await Game.get(playing.id)
         assert resumed is not None
         assert resumed.status == GameStatus.PLAYING
@@ -441,14 +443,14 @@ async def test_standings_score_and_order() -> None:
         )
         assert games_docs[0].white_id == e1.id
         # e1 wins both: white win in game0, black win (e1 is black) in game1.
-        await streaming.finish_game(
+        await lifecycle.finish_game(
             games_docs[0].id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
         )
-        await streaming.finish_game(
+        await lifecycle.finish_game(
             games_docs[1].id, GameEndEvent(result="0-1", status=GameStatus.ENDED)
         )
 
-        detail = await tournaments.tournament_detail(tour.id)
+        detail = await tournament_queries.tournament_detail(tour.id)
         assert detail.status == TournamentStatus.COMPLETED
         top, bottom = detail.standings
         assert top.engine_id == e1.id
@@ -533,7 +535,7 @@ async def test_deleting_an_entered_version_keeps_tournament_history(
     async def fake_manifest_delete(repository: str, digest: str) -> None:
         return None
 
-    monkeypatch.setattr("app.registry.delete_manifest", fake_manifest_delete)
+    monkeypatch.setattr("app.registry.service.delete_manifest", fake_manifest_delete)
     user = await User(github_id=9, login="alice").insert()
     a, b = [await _engine(user, n) for n in ("a", "b")]
     conn = await _online_runner(user, max_games=2)
@@ -560,7 +562,7 @@ async def test_deleting_an_entered_version_keeps_tournament_history(
         assert played is not None and owned is not None
         await engines.delete_version(user, owned, played.id)
 
-        detail = await tournaments.tournament_detail(tour.id)
+        detail = await tournament_queries.tournament_detail(tour.id)
     finally:
         _cleanup(conn)
 
@@ -574,16 +576,16 @@ async def test_deleting_an_entered_version_keeps_tournament_history(
 
 def test_estimate_scales_with_base_and_increment() -> None:
     # Both sides' budget over ETA_MOVES_PER_SIDE moves, plus startup.
-    assert tournaments.estimate_game_seconds("30+0.3") == 2 * (30 + 40 * 0.3) + 10
+    assert standings.estimate_game_seconds("30+0.3") == 2 * (30 + 40 * 0.3) + 10
     # An increment-less control is still accepted.
-    assert tournaments.estimate_game_seconds("60") == 2 * 60 + 10
+    assert standings.estimate_game_seconds("60") == 2 * 60 + 10
     # More slots finish the same work proportionally sooner.
-    one = tournaments.estimate_remaining_seconds("10+0.1", 100, 1)
-    four = tournaments.estimate_remaining_seconds("10+0.1", 100, 4)
+    one = standings.estimate_remaining_seconds("10+0.1", 100, 1)
+    four = standings.estimate_remaining_seconds("10+0.1", 100, 4)
     assert one is not None and four is not None
     assert one == pytest.approx(four * 4)
     # Nothing left to play has no ETA.
-    assert tournaments.estimate_remaining_seconds("10+0.1", 0, 4) is None
+    assert standings.estimate_remaining_seconds("10+0.1", 0, 4) is None
 
 
 async def test_rejects_more_games_than_the_tournament_cap() -> None:
@@ -643,13 +645,13 @@ async def test_allows_a_long_head_to_head_match() -> None:
         ]
         assert seqs == list(range(500))
 
-        detail = await tournaments.tournament_detail(tour.id)
+        detail = await tournament_queries.tournament_detail(tour.id)
         assert detail.progress.total == 500
         assert detail.progress.playing == 1
         assert detail.progress.pending == 499
         # 500 games, one slot: the ETA is the whole match end to end.
         assert detail.eta_seconds == pytest.approx(
-            500 * tournaments.estimate_game_seconds("10+0.1")
+            500 * standings.estimate_game_seconds("10+0.1")
         )
     finally:
         _cleanup(conn)
@@ -671,7 +673,7 @@ async def test_detail_carries_live_boards_not_the_whole_schedule() -> None:
                 runner_id=conn.runner_id,
             ),
         )
-        detail = await tournaments.tournament_detail(tour.id)
+        detail = await tournament_queries.tournament_detail(tour.id)
         # Only the games actually playing ride along, however big the schedule.
         assert len(detail.live_games) == 2
         assert detail.progress.total == 10
@@ -696,10 +698,14 @@ async def test_games_page_is_ordered_filtered_and_bounded() -> None:
                 runner_id=conn.runner_id,
             ),
         )
-        first = await tournaments.tournament_games(tour.id, None, limit=4, offset=0)
+        first = await tournament_queries.tournament_games(
+            tour.id, None, limit=4, offset=0
+        )
         assert first.total == 6
         assert len(first.games) == 4
-        second = await tournaments.tournament_games(tour.id, None, limit=4, offset=4)
+        second = await tournament_queries.tournament_games(
+            tour.id, None, limit=4, offset=4
+        )
         assert len(second.games) == 2
         # Paging walks the schedule in order, without repeats.
         ids = [g.id for g in first.games] + [g.id for g in second.games]
@@ -712,7 +718,7 @@ async def test_games_page_is_ordered_filtered_and_bounded() -> None:
         assert ids == [g.id for g in ordered]
 
         # Filtering by status counts only the matching games.
-        playing = await tournaments.tournament_games(
+        playing = await tournament_queries.tournament_games(
             tour.id, GameStatus.PLAYING, limit=50, offset=0
         )
         assert playing.total == 1
@@ -748,7 +754,7 @@ async def test_finished_pairings_list_newest_first() -> None:
             doc.ended_at = utcnow() + timedelta(minutes=minutes)
             await doc.save()
 
-        ended = await tournaments.tournament_games(
+        ended = await tournament_queries.tournament_games(
             tour.id, GameStatus.ENDED, limit=50, offset=0
         )
         assert [g.id for g in ended.games] == [g.id for g in scheduled]

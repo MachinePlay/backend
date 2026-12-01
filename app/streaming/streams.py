@@ -9,13 +9,13 @@ from machineplay import schemas
 from machineplay.schemas import GameStatus
 
 from app.exceptions import NotFoundError
-from app.models import Game as GameDoc
-from app.schemas import RunnerLiveEvent
+from app.games.models import Game
+from app.runners.schemas import RunnerLiveEvent
 
 logger = logging.getLogger(__name__)
 
 
-def _snapshot_event(doc: GameDoc) -> schemas.FenEvent:
+def snapshot_event(doc: Game) -> schemas.FenEvent:
     """The full current state of `doc`, for bootstrapping a subscriber."""
     return schemas.FenEvent(
         fen=doc.fen,
@@ -61,7 +61,7 @@ class Broadcast[T]:
                 logger.warning("%s queue full, dropping event", self._label)
 
 
-class Game(Broadcast[schemas.GameStreamEvent]):
+class LiveGame(Broadcast[schemas.GameStreamEvent]):
     # A ring buffer: an engine can print per node.
     UCI_TAIL = 100
 
@@ -108,11 +108,11 @@ class LiveStream(Broadcast[tuple[UUID, schemas.GameStreamEvent]]):
         for gid in list(game_registry.registry.keys()):
             if gid in self.tracked:
                 continue
-            doc = await GameDoc.get(gid)
+            doc = await Game.get(gid)
             if doc is None or doc.status != GameStatus.PLAYING:
                 continue
             self.tracked.add(gid)
-            self._publish((gid, _snapshot_event(doc)))
+            self._publish((gid, snapshot_event(doc)))
             return
 
 
@@ -126,14 +126,14 @@ class RunnerStream(Broadcast[RunnerLiveEvent]):
 
 class GameRegistry:
     def __init__(self) -> None:
-        self.registry: dict[UUID, Game] = {}
+        self.registry: dict[UUID, LiveGame] = {}
 
-    def register_game(self, game_id: UUID) -> Game:
-        new_game = Game(game_id)
+    def register_game(self, game_id: UUID) -> LiveGame:
+        new_game = LiveGame(game_id)
         self.registry[game_id] = new_game
         return new_game
 
-    def get_game(self, game_id: UUID) -> Game:
+    def get_game(self, game_id: UUID) -> LiveGame:
         try:
             return self.registry[game_id]
         except KeyError:
@@ -141,7 +141,7 @@ class GameRegistry:
                 "game with this id not found", details={"game_id": str(game_id)}
             )
 
-    def unregister(self, game_id: UUID) -> Game | None:
+    def unregister(self, game_id: UUID) -> LiveGame | None:
         return self.registry.pop(game_id, None)
 
 

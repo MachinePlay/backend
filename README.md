@@ -34,6 +34,20 @@ machineplay's own `.env.example`.
 - [docs/STREAMING.md](docs/STREAMING.md) explains how games are streamed and
   dispatched.
 
+## Layout
+
+`app/` is split by domain (`engines/`, `games/`, `tournaments/`, …). A module
+has whichever of these it needs:
+
+- `models.py`: Beanie documents and their embedded models.
+- `schemas.py`: request and response bodies.
+- `queries.py`: reads only.
+- `service.py`, or files named for what they do: everything else.
+- `router.py`: HTTP routes, no logic. `app/main.py` includes each router.
+
+To keep imports from going in circles, `__init__.py` stays empty, models import
+only other models, and queries never import a service that imports queries.
+
 ## License
 
 `AGPL-3.0-or-later`; see [LICENSE](LICENSE).

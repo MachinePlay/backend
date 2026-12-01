@@ -1,43 +1,29 @@
-"""Engine catalog: registering pushed images, editing, deletion, pages."""
+"""Registering pushed images, editing and deletion."""
 
 import logging
 import re
-from collections import defaultdict
-from datetime import datetime, timedelta
-from typing import Any, NamedTuple
 from uuid import UUID
 
-from beanie import Link
 from beanie.operators import And, In, Or
 from machineplay.schemas import GameStatus
-from pydantic import BaseModel
 
-from app import games, ratings, registry
 from app.config import settings
-from app.exceptions import ConflictError, ForbiddenError, NotFoundError
-from app.models import (
-    Engine,
-    EngineVersion,
-    Game,
-    Rating,
-    RatingCategory,
-    RatingChange,
-    User,
-    ref_field,
-    ref_id,
-    utcnow,
-)
-from app.schemas import (
-    EngineDetailOut,
-    EngineOut,
+from app.documents import ref_field, ref_id
+from app.engines.models import Engine, EngineVersion
+from app.engines.schemas import (
     EngineRegisterRequest,
     EngineRegisterResponse,
     EngineUpdateRequest,
-    EngineVersionOut,
     EngineVersionUpdateRequest,
 )
+from app.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.games import queries as game_queries
+from app.games.models import Game
+from app.registry import service as registry
+from app.users.models import User
 
 logger = logging.getLogger(__name__)
+
 
 # Engine names live in URLs and docker repository paths.
 ENGINE_NAME_RE = re.compile(r"^[a-z0-9](?:[._-]?[a-z0-9]){0,63}$")
@@ -79,199 +65,6 @@ def normalize_tags(raw: list[str]) -> list[str]:
     return tags
 
 
-class _VersionSummary(NamedTuple):
-    version_count: int
-    latest_id: UUID
-    latest_ratings: dict[RatingCategory, Rating]
-
-
-async def _version_summaries(engine_ids: list[UUID]) -> dict[UUID, _VersionSummary]:
-    if not engine_ids:
-        return {}
-    rows = (
-        await EngineVersion.find(In(ref_field(EngineVersion.engine), engine_ids))
-        .aggregate(
-            [
-                {"$sort": {"created_at": -1}},
-                {
-                    "$group": {
-                        "_id": "$engine.$id",
-                        "count": {"$sum": 1},
-                        "latest": {"$first": "$_id"},
-                        "ratings": {"$first": "$ratings"},
-                    }
-                },
-            ]
-        )
-        .to_list()
-    )
-    return {
-        row["_id"]: _VersionSummary(
-            row["count"],
-            row["latest"],
-            {
-                RatingCategory(cat): Rating.model_validate(r)
-                for cat, r in (row.get("ratings") or {}).items()
-            },
-        )
-        for row in rows
-    }
-
-
-class _GameStats(NamedTuple):
-    played: int = 0
-    wins: int = 0
-    draws: int = 0
-    losses: int = 0
-    last_game_at: datetime | None = None
-
-
-def _outcome(win: str, loss: str) -> dict[str, Any]:
-    return {
-        "$switch": {
-            "branches": [
-                {"case": {"$eq": ["$result", win]}, "then": 1},
-                {"case": {"$eq": ["$result", loss]}, "then": -1},
-                {"case": {"$eq": ["$result", "1/2-1/2"]}, "then": 0},
-            ],
-            "default": None,
-        }
-    }
-
-
-async def _game_stats(engine_ids: list[UUID]) -> dict[UUID, _GameStats]:
-    """One pass per colour, each covered by its (side, status, result,
-    created_at) index."""
-    if not engine_ids:
-        return {}
-    totals: dict[UUID, dict[str, Any]] = defaultdict(
-        lambda: {"games": 0, "wins": 0, "draws": 0, "losses": 0, "last": None}
-    )
-    for side, link, win, loss in (
-        ("white", Game.white, "1-0", "0-1"),
-        ("black", Game.black, "0-1", "1-0"),
-    ):
-        rows = (
-            await Game.find(
-                In(ref_field(link), engine_ids),
-                In(Game.status, [GameStatus.ENDED, GameStatus.PLAYING]),
-            )
-            .aggregate(
-                [
-                    {
-                        "$group": {
-                            "_id": {"e": f"${side}.$id", "o": _outcome(win, loss)},
-                            "ended": {
-                                "$sum": {
-                                    "$cond": [
-                                        {"$eq": ["$status", GameStatus.ENDED]},
-                                        1,
-                                        0,
-                                    ]
-                                }
-                            },
-                            "last": {"$max": "$created_at"},
-                        }
-                    },
-                ]
-            )
-            .to_list()
-        )
-        for row in rows:
-            t = totals[row["_id"]["e"]]
-            outcome = row["_id"].get("o")
-            t["games"] += row["ended"]
-            if outcome == 1:
-                t["wins"] += row["ended"]
-            elif outcome == -1:
-                t["losses"] += row["ended"]
-            elif outcome == 0:
-                t["draws"] += row["ended"]
-            if t["last"] is None or row["last"] > t["last"]:
-                t["last"] = row["last"]
-    return {
-        eid: _GameStats(t["games"], t["wins"], t["draws"], t["losses"], t["last"])
-        for eid, t in totals.items()
-    }
-
-
-WEEK = timedelta(days=7)
-
-
-class _RatedGame(BaseModel):
-    white_version: Link[EngineVersion]
-    black_version: Link[EngineVersion]
-    white_rating: RatingChange | None = None
-    black_rating: RatingChange | None = None
-    tc: str
-
-
-async def _week_deltas(
-    version_ids: list[UUID],
-) -> dict[UUID, dict[RatingCategory, float]]:
-    """Each version's rating movement over the last week: the sum of its rated
-    games' changes, so no rating history needs keeping."""
-    if not version_ids:
-        return {}
-    rows = (
-        await Game.find(
-            {
-                "rated": True,
-                "rated_at": {"$ne": None},
-                "status": GameStatus.ENDED,
-                "ended_at": {"$gte": utcnow() - WEEK},
-            }
-        )
-        .project(_RatedGame)
-        .to_list()
-    )
-    wanted = set(version_ids)
-    out: dict[UUID, dict[RatingCategory, float]] = defaultdict(dict)
-    for g in rows:
-        cat = ratings.category(g.tc)
-        for vid, change in (
-            (ref_id(g.white_version), g.white_rating),
-            (ref_id(g.black_version), g.black_rating),
-        ):
-            if vid in wanted and change is not None:
-                out[vid][cat] = out[vid].get(cat, 0.0) + change.after - change.before
-    return out
-
-
-async def to_out(engines: list[Engine]) -> list[EngineOut]:
-    ids = [e.id for e in engines]
-    summaries = await _version_summaries(ids)
-    stats = await _game_stats(ids)
-    deltas = await _week_deltas([s.latest_id for s in summaries.values()])
-    out = []
-    for e in engines:
-        summary = summaries.get(e.id)
-        st = stats.get(e.id, _GameStats())
-        out.append(
-            EngineOut(
-                id=e.id,
-                name=e.name,
-                description=e.description,
-                tags=e.tags,
-                owner_login=e.owner_login,
-                created_at=e.created_at,
-                version_count=summary.version_count if summary else 0,
-                ratings=summary.latest_ratings if summary else {},
-                week_delta=deltas.get(summary.latest_id, {}) if summary else {},
-                games_played=st.played,
-                wins=st.wins,
-                draws=st.draws,
-                losses=st.losses,
-                last_game_at=st.last_game_at,
-            )
-        )
-    return out
-
-
-async def list_engines() -> list[EngineOut]:
-    return await to_out(await Engine.find_all().to_list())
-
-
 async def by_name(owner: User, name: str) -> Engine:
     engine = await Engine.find_one(
         ref_field(Engine.owner) == owner.id, Engine.name == name.lower()
@@ -279,20 +72,6 @@ async def by_name(owner: User, name: str) -> Engine:
     if engine is None:
         raise NotFoundError("engine not found")
     return engine
-
-
-async def detail(engine: Engine) -> EngineDetailOut:
-    versions = (
-        await EngineVersion.find(ref_field(EngineVersion.engine) == engine.id)
-        .sort("-created_at")
-        .to_list()
-    )
-    [summary] = await to_out([engine])
-    return EngineDetailOut(
-        **summary.model_dump(),
-        versions=[EngineVersionOut.model_validate(v) for v in versions],
-        games=await games.to_out(await games.recent_games([engine.id])),
-    )
 
 
 def _require_owner(user: User, engine: Engine, action: str) -> None:
@@ -304,6 +83,26 @@ async def version_by_id(engine: Engine, version_id: UUID) -> EngineVersion:
     version = await EngineVersion.get(version_id)
     if version is None or ref_id(version.engine) != engine.id:
         raise NotFoundError("engine version not found")
+    return version
+
+
+async def _latest_version(engine_id: UUID) -> EngineVersion | None:
+    return (
+        await EngineVersion.find(ref_field(EngineVersion.engine) == engine_id)
+        .sort("-created_at")
+        .first_or_none()
+    )
+
+
+async def resolve_version(engine: Engine, version_id: UUID | None) -> EngineVersion:
+    if version_id is None:
+        version = await _latest_version(engine.id)
+        if version is None:
+            raise NotFoundError(f"engine {engine.name!r} has no uploaded image to play")
+        return version
+    version = await EngineVersion.get(version_id)
+    if version is None or ref_id(version.engine) != engine.id:
+        raise NotFoundError(f"engine {engine.name!r} has no such version")
     return version
 
 
@@ -442,7 +241,7 @@ async def delete_engine(user: User, engine: Engine) -> None:
     Refused while it has games pending or playing."""
     _require_owner(user, engine, "delete an engine")
     active = await Game.find(
-        games.involving([engine.id]),
+        game_queries.involving([engine.id]),
         In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
     ).count()
     if active:

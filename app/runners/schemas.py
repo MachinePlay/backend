@@ -1,0 +1,44 @@
+from datetime import datetime
+from uuid import UUID
+
+from machineplay.schemas import HardwareInfo, Telemetry
+from pydantic import BaseModel
+
+from app.games.schemas import GameOut
+
+
+class RunnerOut(BaseModel):
+    # `runner_id`, not `id`, to match StartGameRequest.
+    runner_id: UUID
+    name: str
+    description: str
+    owner_login: str
+    online: bool
+    max_games: int
+    active_games: int = 0
+    last_seen_at: datetime | None = None
+    # `telemetry` is the last live sample, present only while online.
+    hardware: HardwareInfo | None = None
+    telemetry: Telemetry | None = None
+    games_played: int = 0
+
+
+class RunnerDetailOut(RunnerOut):
+    playing: list[GameOut]
+    recent: list[GameOut]
+
+
+class RunnerLiveEvent(BaseModel):
+    """One runner's live status, pushed over the /stream/runners SSE feed on
+    connect, on each telemetry sample, and on disconnect."""
+
+    runner_id: UUID
+    online: bool
+    active_games: int
+    telemetry: Telemetry | None = None
+
+
+class RunnerUpdateRequest(BaseModel):
+    # Omitted fields are left unchanged.
+    name: str | None = None
+    description: str | None = None

@@ -8,18 +8,14 @@ from httpx import ASGITransport, AsyncClient
 from itsdangerous import TimestampSigner
 from machineplay.schemas import GameStatus
 
-from app.auth import mint_token
+from app.auth.tokens import mint_token
 from app.config import settings
+from app.documents import ref_field, utcnow
+from app.engines.models import Engine, EngineVersion
+from app.games.models import Game
 from app.main import app
-from app.models import (
-    Engine,
-    EngineVersion,
-    Game,
-    RatingChange,
-    User,
-    ref_field,
-    utcnow,
-)
+from app.ratings.models import RatingChange
+from app.users.models import User
 from tests import factories
 
 

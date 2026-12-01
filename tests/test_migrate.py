@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from app import migrate
-from app.models import Game
+from app.games.models import Game
 
 LOGS = """
 async def migrate(database):

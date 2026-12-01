@@ -5,23 +5,21 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from machineplay.schemas import GameEndEvent, GameStatus
 
-from app import engines, glicko2, ratings, runners, streaming, tournaments
-from app.auth import mint_token
+from app.auth.tokens import mint_token
+from app.documents import ref_field, ref_id
+from app.engines import queries as engine_queries
+from app.engines.models import Engine, EngineVersion
+from app.games.models import Game
 from app.main import app
-from app.models import (
-    Engine,
-    EngineVersion,
-    Game,
-    Rating,
-    RatingCategory,
-    Runner,
-    Tournament,
-    TournamentFormat,
-    User,
-    ref_field,
-    ref_id,
-)
-from app.schemas import TournamentCreateRequest, TournamentEntry
+from app.ratings import glicko2, service as ratings
+from app.ratings.models import Rating, RatingCategory
+from app.runners import connections
+from app.runners.models import Runner
+from app.streaming import lifecycle, streams
+from app.tournaments import queries as tournament_queries, service as tournaments
+from app.tournaments.models import Tournament, TournamentFormat
+from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
+from app.users.models import User
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -195,7 +193,7 @@ async def test_two_versions_of_one_engine_rate_separately(alice: User) -> None:
     assert r1.games == r2.games == 2
 
     # The engine list shows the latest version's ratings.
-    [out] = await engines.list_engines()
+    [out] = await engine_queries.list_engines()
     assert out.ratings[RatingCategory.BULLET].mu == pytest.approx(r2.mu)
 
 
@@ -267,11 +265,11 @@ async def test_rebuild_is_admin_only(alice: User) -> None:
     assert resp.json() == {"games": 0}
 
 
-async def _online_runner(user: User) -> runners.RunnerConnection:
+async def _online_runner(user: User) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(), owner=user, owner_login=user.login, name="box", max_games=1
     ).insert()
-    return runners.mark_online(doc.id, max_games=1)
+    return connections.mark_online(doc.id, max_games=1)
 
 
 @pytest.mark.parametrize("rated", [True, False])
@@ -297,11 +295,11 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
         )
         game = await Game.find_one(ref_field(Game.tournament) == tour.id)
         assert game is not None and game.rated == rated
-        await streaming.finish_game(
+        await lifecycle.finish_game(
             game.id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
         )
 
-        detail = await tournaments.tournament_detail(tour.id)
+        detail = await tournament_queries.tournament_detail(tour.id)
         assert detail.rated == rated
         assert detail.rating_category == RatingCategory.BLITZ
         winner = detail.standings[0]
@@ -315,5 +313,5 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
             assert await _ratings(a) == {}
     finally:
         for game_id in conn.game_ids():
-            streaming.game_registry.unregister(game_id)
-        runners.mark_offline(conn)
+            streams.game_registry.unregister(game_id)
+        connections.mark_offline(conn)

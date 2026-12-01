@@ -4,19 +4,18 @@ from httpx import ASGITransport, AsyncClient
 from machineplay import schemas as ws_schemas
 from machineplay.schemas import SearchInfo
 
-from app import books, games, runners, streaming
-from app.auth import mint_token
+from app.auth.tokens import mint_token
+from app.books import service as books
+from app.documents import utcnow
+from app.engines.models import Engine, EngineVersion
+from app.games import service as games
+from app.games.models import Game
 from app.main import app
-from app.models import (
-    Engine,
-    EngineVersion,
-    Game,
-    Runner,
-    Tournament,
-    TournamentFormat,
-    User,
-    utcnow,
-)
+from app.runners import connections
+from app.runners.models import Runner
+from app.streaming import streams
+from app.tournaments.models import Tournament, TournamentFormat
+from app.users.models import User
 from tests import factories
 
 
@@ -82,7 +81,7 @@ async def test_start_game_resolves_versions_before_runner() -> None:
     assert "runner" in resp.json()["error"]["message"]
 
 
-async def _online_runner(user: User, max_games: int) -> runners.RunnerConnection:
+async def _online_runner(user: User, max_games: int) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(),
         owner=user,
@@ -90,7 +89,7 @@ async def _online_runner(user: User, max_games: int) -> runners.RunnerConnection
         name="box",
         max_games=max_games,
     ).insert()
-    return runners.mark_online(doc.id, max_games=max_games)
+    return connections.mark_online(doc.id, max_games=max_games)
 
 
 def _client() -> AsyncClient:
@@ -132,9 +131,9 @@ async def test_start_game_schedules_and_persists() -> None:
         assert cmd.tc == "10+0.1"
     finally:
         if doc is not None:
-            streaming.game_registry.unregister(doc.id)
+            streams.game_registry.unregister(doc.id)
             conn.untrack_game(doc.id)
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_create_game_pending_until_scheduled() -> None:
@@ -158,9 +157,9 @@ async def test_create_game_pending_until_scheduled() -> None:
             assert scheduled is not None
             assert scheduled.status == ws_schemas.GameStatus.PLAYING
         finally:
-            streaming.game_registry.unregister(doc.id)
+            streams.game_registry.unregister(doc.id)
             conn.untrack_game(doc.id)
-            runners.mark_offline(conn)
+            connections.mark_offline(conn)
     finally:
         await doc.delete()
 
@@ -183,7 +182,7 @@ async def test_start_game_full_runner_rejected_without_orphan_doc() -> None:
         # The rejected game must not linger as a forever-'playing' doc.
         assert await Game.find_all().count() == 0
     finally:
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_start_game_rejects_bad_tc() -> None:
@@ -204,7 +203,7 @@ async def test_start_game_rejects_bad_tc() -> None:
         assert resp.status_code == 409
         assert await Game.find_all().count() == 0
     finally:
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_cancel_game_aborts_and_tells_runner() -> None:
@@ -242,7 +241,7 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
             resp = await client.post(f"/game/{game_id}/cancel", headers=headers)
             assert resp.status_code == 409
     finally:
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_cancel_game_is_creator_runner_owner_or_admin_only() -> None:
@@ -288,7 +287,7 @@ async def test_cancel_game_is_creator_runner_owner_or_admin_only() -> None:
                 )
                 assert resp.status_code == 204
     finally:
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_start_game_deals_an_opening_and_sends_it_to_the_runner() -> None:
@@ -321,9 +320,9 @@ async def test_start_game_deals_an_opening_and_sends_it_to_the_runner() -> None:
         assert cmd.opening == doc.opening_moves
     finally:
         if doc is not None:
-            streaming.game_registry.unregister(doc.id)
+            streams.game_registry.unregister(doc.id)
             conn.untrack_game(doc.id)
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_start_game_without_a_book() -> None:
@@ -348,9 +347,9 @@ async def test_start_game_without_a_book() -> None:
         assert doc.book is None and doc.opening_moves == []
     finally:
         if doc is not None:
-            streaming.game_registry.unregister(doc.id)
+            streams.game_registry.unregister(doc.id)
             conn.untrack_game(doc.id)
-        runners.mark_offline(conn)
+        connections.mark_offline(conn)
 
 
 async def test_list_books_endpoint() -> None:

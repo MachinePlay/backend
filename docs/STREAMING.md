@@ -34,7 +34,7 @@ flowchart LR
     subgraph backend [Backend: one process, one event loop]
         direction TB
         SSE[SSE endpoints]
-        BUS[In-memory buses<br/>Game · LiveStream · RunnerStream]
+        BUS[In-memory buses<br/>LiveGame · LiveStream · RunnerStream]
         SESS[Runner session<br/>one per WebSocket]
         SCHED[Scheduling<br/>games · tournaments]
     end
@@ -89,7 +89,7 @@ kills *X*?"
 | Pairing queue (`PENDING` games) | Mongo `Game` | nothing here |
 | Runner identity, owner, name | Mongo `Runner`, `runner.json` on the runner | nothing here |
 | Online flag, slots in use, unsent commands | `RunnerConnection` (backend memory) | **the socket** |
-| Subscriber queues, UCI tail, live-board set | `Game` / `LiveStream` (backend memory) | the backend process |
+| Subscriber queues, UCI tail, live-board set | `LiveGame` / `LiveStream` (backend memory) | the backend process |
 | Runner's table of games, free slots, unsent events | locals of `connect_backend_ws` | **the socket** |
 | fastchess process and containers | game task on the runner | **the socket** |
 | Trace log, PGN | a temp directory on the runner | the game task |

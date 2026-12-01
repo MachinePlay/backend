@@ -225,7 +225,7 @@ to life under the same id (bugs 4 and 8).
 - A **single game** goes straight to a runner with a free slot or fails with 503.
   There is no queue and no retry.
 - A **tournament** inserts every pairing as `PENDING` up front, pinned to one runner.
-  Those documents *are* the queue. `_dispatch_runner` fills free slots, oldest
+  Those documents *are* the queue. `dispatch_runner` fills free slots, oldest
   tournament first, in `tournament_seq` order. It runs when a tournament is
   created, when any game ends and when a runner connects.
 - **Retries:** games aborted with `runner disconnected` or `backend restarted` go back
@@ -424,6 +424,10 @@ later.
 - [ ] `finish_game` updates `where status == PLAYING` and skips hooks if nothing
       matched (P4). `schedule_game` re-checks `is_current` after its update and aborts
       the game if the runner is gone.
+- [ ] Run the end-of-game hooks off the receiver, after the conditional `finish_game`: a
+      game end only wakes a worker, one for ratings (stays global) and one per runner for
+      dispatch. A tournament must not read `COMPLETED` before its last game is rated: its
+      page stops polling then. Tests need a way to wait for the workers.
 - [ ] `/stream/game` off the bus: send the snapshot, then `game_end` only if it
       really ended, with status and reason.
 - [ ] Slow viewer: close its stream; EventSource comes back to a snapshot.

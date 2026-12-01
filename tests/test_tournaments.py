@@ -18,6 +18,7 @@ from app.runners import connections
 from app.runners.models import Runner
 from app.streaming import lifecycle, streams
 from app.tournaments import (
+    dispatch,
     pairings,
     queries as tournament_queries,
     service as tournaments,
@@ -418,6 +419,38 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
         assert conn2.active_games == 1
     finally:
         _cleanup(conn2 if conn2 is not None else conn)
+
+
+async def test_late_requeue_leaves_a_redispatched_game_alone() -> None:
+    user = await User(github_id=6, login="frank").insert()
+    a, b = [await _engine(user, n) for n in ("a", "b")]
+    conn = await _online_runner(user, max_games=1)
+    try:
+        tour = await tournaments.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="late",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=_entries(a, b),
+                games_per_pairing=1,
+                runner_id=conn.runner_id,
+            ),
+        )
+        (game_id,) = conn.game_ids()
+
+        # The old session's hook, arriving after the game is playing again.
+        await dispatch.on_game_finished(
+            game_id,
+            GameEndEvent(
+                result="*", status=GameStatus.ABORTED, reason="runner disconnected"
+            ),
+        )
+        game = await Game.find_one(ref_field(Game.tournament) == tour.id)
+        assert game is not None
+        assert game.status == GameStatus.PLAYING
+        assert conn.is_playing(game_id)
+    finally:
+        _cleanup(conn)
 
 
 async def test_version_deleted_during_a_restart_aborts_only_its_games(

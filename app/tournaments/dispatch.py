@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from collections.abc import Mapping
+from typing import Any
 from uuid import UUID
 
 from beanie.operators import In
@@ -18,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Infrastructure aborts are retried. Engine faults stay ABORTED and don't count
 # toward standings; retrying them could loop forever.
-RETRYABLE_REASONS = {"runner disconnected", "backend restarted"}
+RETRYABLE_REASONS = ["runner disconnected", "backend restarted"]
 
 
 # So a request-time and a hook-time dispatch can't both claim one PENDING game.
@@ -33,12 +35,23 @@ async def mark_aborted(doc: Game, reason: str) -> None:
     await doc.save()
 
 
-async def _requeue(doc: Game) -> None:
-    doc.status = GameStatus.PENDING
-    doc.result = None
-    doc.reason = None
-    doc.ended_at = None
-    await doc.save()
+async def _requeue(*games_filter: Mapping[str, Any] | bool) -> None:
+    """Conditional on the abort, so a late call can't reset a game that a
+    reconnect already dispatched again."""
+    await Game.find(
+        *games_filter,
+        Game.status == GameStatus.ABORTED,
+        In(Game.reason, RETRYABLE_REASONS),
+    ).update(
+        {
+            "$set": {
+                "status": GameStatus.PENDING,
+                "result": None,
+                "reason": None,
+                "ended_at": None,
+            }
+        }
+    )
 
 
 async def _next_pending(tour: Tournament, limit: int) -> list[Game]:
@@ -127,7 +140,7 @@ async def on_game_finished(game_id: UUID, event: GameEndEvent) -> None:
             and event.status == GameStatus.ABORTED
             and event.reason in RETRYABLE_REASONS
         ):
-            await _requeue(doc)
+            await _requeue(Game.id == game_id)
     if doc.runner_id is not None:
         await dispatch_runner(doc.runner_id)
 
@@ -138,14 +151,5 @@ async def on_runner_connected(runner_id: UUID) -> None:
         Tournament.status == TournamentStatus.RUNNING,
     ).to_list()
     for tour in tours:
-        aborted = await Game.find(
-            ref_field(Game.tournament) == tour.id,
-            Game.status == GameStatus.ABORTED,
-            {"reason": {"$in": list(RETRYABLE_REASONS)}},
-        ).to_list()
-        for doc in aborted:
-            await _requeue(doc)
+        await _requeue(ref_field(Game.tournament) == tour.id)
     await dispatch_runner(runner_id)
-
-
-connections.on_runner_connected(on_runner_connected)

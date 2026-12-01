@@ -252,7 +252,7 @@ Change these on purpose, not by accident.
 | D6 | fastchess keeps the clocks, on the runner | network latency can't affect a result | – |
 | D7 | Tournaments are pinned to one runner | equal hardware for every game | – |
 | D8 | Mongo `PENDING` games are the queue | survives everything; nothing to reconcile | – |
-| D9 | `finish_game` is the only way a game ends | one place for slots, persistence, hooks | – |
+| D9 | `finish_game` is the only way a playing game ends; `abort_pending` ends one that never started | one place for slots, persistence, hooks | – |
 
 **Proposed**, needed by section 9:
 
@@ -331,7 +331,7 @@ sequenceDiagram
 | Retried game, same id → same container names | New `docker run` can collide with the old `docker rm -f`. The window was ~0.3 s, not hit in 4 tries **[ran]** | bug 8 |
 | Laptop suspends | Socket dies, games aborted. The clocks would probably have survived (monotonic time stops too) | bug 1 |
 | Docker down, pull fails | Aborted: `image pull failed` / `runner error` | fine |
-| Over capacity | Refused: `runner at capacity` | fine |
+| Over capacity | Refused: `runner at capacity`; a tournament pairing is lost | bug 15 |
 | Game task crashes | Aborted: `runner error: …` | fine |
 | A runner that dies on every game | Retried forever **[read]** | bug 11 |
 
@@ -343,7 +343,8 @@ sequenceDiagram
 | Hang, flag fall | Loses on time; a wall-clock limit backs it up | fine |
 | Illegal move | Loses; the runner leaves it off the board | fine |
 | Output flood | Throttled and capped on the runner | fine |
-| Cancel a game | Aborted at once; the runner's late events are ignored | fine |
+| Cancel a game | Aborted at once; the runner's late events are ignored, but its slot is reused too early **[read]** | bug 15 |
+| Cancel a tournament during a dispatch | A cancelled game can still be started **[read]** | bug 16 |
 | Cancel exactly as it ends | Both endings are applied: the game is `aborted` **and rated** **[ran, forced]** | bug 4 |
 | Runner drops during scheduling | Game can stick in `PLAYING` **[read]** | bug 9 |
 | Backend dies between inserting and scheduling a single game | `PENDING` forever **[ran]** | bug 9 |
@@ -366,6 +367,8 @@ sequenceDiagram
 | 12 | The list streams (Home, tournament, runners) don't catch up after a reconnect; Home's game list has nothing else refreshing it, and the runners page misses a runner going offline (the snapshot lists only online ones) | phase 0 |
 | 13 | The backend resends its UCI buffer on reconnect and `useGame` appends it to what is already shown | phase 0 |
 | 14 | A pending game's page never goes live: `useGame` streams only a `playing` game and fetches once | phase 0 |
+| 15 | Aborting a game frees its slot in the backend at once, but on the runner only when its containers are gone. The `StartGame` sent in between is refused, and `runner at capacity` isn't retried, so a tournament loses that pairing (and dispatches another into the same gap) **[read]** | phase 0: hold the slot until the runner's `game_end` |
+| 16 | A dispatch that read a game as `PENDING` before it was aborted still sends `StartGame`. The game keeps a slot, plays to the end, and `finish_game` turns it from `aborted` to `ended` **[ran, forced]** | phase 0 (P4) |
 
 ## 8. Deploying today
 
@@ -423,7 +426,10 @@ later.
       well-meant refactor from breaking volunteers.
 - [ ] `finish_game` updates `where status == PLAYING` and skips hooks if nothing
       matched (P4). `schedule_game` re-checks `is_current` after its update and aborts
-      the game if the runner is gone.
+      the game if the runner is gone; if the game was aborted meanwhile, it frees the
+      slot and sends `StopGame`.
+- [ ] A stopped game keeps its slot until the runner reports its end or disconnects.
+      Needs the conditional `finish_game`, which makes that late end harmless.
 - [ ] Run the end-of-game hooks off the receiver, after the conditional `finish_game`: a
       game end only wakes a worker, one for ratings (stays global) and one per runner for
       dispatch. A tournament must not read `COMPLETED` before its last game is rated: its

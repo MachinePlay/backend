@@ -4,7 +4,7 @@ from uuid import uuid4
 import chess
 import pytest
 from bson import DBRef
-from machineplay.schemas import GameEndEvent, GameStatus
+from machineplay.schemas import GameEndEvent, GameStatus, StartGame, StopGame
 from pydantic import ValidationError
 
 from app.books import service as books
@@ -570,10 +570,67 @@ async def test_cancel_aborts_live_and_pending_games() -> None:
         assert alive == 0
         assert conn.active_games == 0
         # The live game's runner was told to stop it.
-        from machineplay.schemas import StopGame
+        stop = conn.scheduled_commands.get_nowait()
+        assert isinstance(stop, StopGame)
+    finally:
+        _cleanup(conn)
+
+
+async def test_abort_pending_leaves_a_dispatched_game_alone() -> None:
+    user = await User(github_id=7, login="gina").insert()
+    e1 = await _engine(user, "a")
+    e2 = await _engine(user, "b")
+    conn = await _online_runner(user, max_games=1)
+    try:
+        tour = await tournaments.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="t",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=_entries(e1, e2),
+                games_per_pairing=2,
+                runner_id=conn.runner_id,
+            ),
+        )
+        of_tour = ref_field(Game.tournament) == tour.id
+        await lifecycle.abort_pending(of_tour, reason="why")
+
+        docs = await Game.find(of_tour).to_list()
+        [playing] = [d for d in docs if d.status == GameStatus.PLAYING]
+        [aborted] = [d for d in docs if d.status == GameStatus.ABORTED]
+        assert conn.is_playing(playing.id)
+        assert playing.ended_at is None
+        assert (aborted.result, aborted.reason) == ("*", "why")
+        assert aborted.ended_at is not None
+    finally:
+        _cleanup(conn)
+
+
+async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:
+    user = await User(github_id=7, login="gina").insert()
+    e1 = await _engine(user, "a")
+    e2 = await _engine(user, "b")
+    conn = await _online_runner(user, max_games=1)
+    try:
+        await tournaments.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="t",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=_entries(e1, e2),
+                games_per_pairing=2,
+                runner_id=conn.runner_id,
+            ),
+        )
+        first = conn.scheduled_commands.get_nowait()
+        assert isinstance(first, StartGame)
+
+        await lifecycle.abort_game(first.game_id, reason="cancelled")
 
         stop = conn.scheduled_commands.get_nowait()
         assert isinstance(stop, StopGame)
+        assert stop.game_id == first.game_id
+        assert isinstance(conn.scheduled_commands.get_nowait(), StartGame)
     finally:
         _cleanup(conn)
 

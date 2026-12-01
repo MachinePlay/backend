@@ -9,6 +9,7 @@ from machineplay import schemas
 
 from app.exceptions import RunnerUnavailableError
 from app.runners.schemas import RunnerLiveEvent
+from app.streaming.streams import runner_stream
 
 logger = logging.getLogger(__name__)
 
@@ -66,16 +67,19 @@ def live_snapshot() -> list[RunnerLiveEvent]:
 def mark_online(runner_id: UUID, max_games: int) -> RunnerConnection:
     conn = RunnerConnection(runner_id, max_games)
     _online[runner_id] = conn
+    runner_stream.broadcast(live_event(conn))
     return conn
 
 
-def mark_offline(conn: RunnerConnection) -> bool:
-    """False when a newer connection already replaced `conn`, whose stale
+def mark_offline(conn: RunnerConnection) -> None:
+    """No-op when a newer connection already replaced `conn`, whose stale
     cleanup must not knock the live one offline."""
-    if _online.get(conn.runner_id) is conn:
-        del _online[conn.runner_id]
-        return True
-    return False
+    if not is_current(conn):
+        return
+    del _online[conn.runner_id]
+    runner_stream.broadcast(
+        RunnerLiveEvent(runner_id=conn.runner_id, online=False, active_games=0)
+    )
 
 
 def get_online(runner_id: UUID) -> RunnerConnection:

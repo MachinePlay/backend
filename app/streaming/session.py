@@ -9,7 +9,6 @@ from machineplay import schemas
 from app.auth import tokens
 from app.exceptions import NotFoundError
 from app.runners import connections, service as runners
-from app.runners.schemas import RunnerLiveEvent
 from app.streaming.lifecycle import abort_game, finish_game, persist_event
 from app.streaming.streams import game_registry, live_stream, runner_stream
 
@@ -36,7 +35,6 @@ async def runner_session(ws: WebSocket) -> None:
         return
 
     runner = connections.mark_online(intro.runner_id, intro.max_games)
-    runner_stream.broadcast(connections.live_event(runner))
     logger.info(
         "runner connected id=%s name=%s owner=%s max_games=%d",
         intro.runner_id,
@@ -99,16 +97,7 @@ async def runner_session(ws: WebSocket) -> None:
         send_task.cancel()
         # Offline first, so nothing new is scheduled onto it. A runner that
         # already reconnected stays online.
-        went_offline = connections.mark_offline(runner)
-        if went_offline:
-            runner_stream.broadcast(
-                RunnerLiveEvent(
-                    runner_id=intro.runner_id,
-                    online=False,
-                    active_games=0,
-                    telemetry=None,
-                )
-            )
+        connections.mark_offline(runner)
         for game_id in runner.game_ids():
             await abort_game(game_id, reason="runner disconnected")
         await runners.touch_last_seen(intro.runner_id)

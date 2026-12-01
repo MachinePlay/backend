@@ -14,6 +14,7 @@ from app.games import service as games
 from app.games.models import Game
 from app.runners import connections
 from app.runners.connections import RunnerConnection
+from app.streaming import lifecycle
 from app.tournaments.models import Tournament, TournamentStatus
 
 logger = logging.getLogger(__name__)
@@ -25,14 +26,6 @@ RETRYABLE_REASONS = ["runner disconnected", "backend restarted"]
 
 # So a request-time and a hook-time dispatch can't both claim one PENDING game.
 _dispatch_lock = asyncio.Lock()
-
-
-async def mark_aborted(doc: Game, reason: str) -> None:
-    doc.status = GameStatus.ABORTED
-    doc.result = "*"
-    doc.reason = reason
-    doc.ended_at = utcnow()
-    await doc.save()
 
 
 async def _requeue(*games_filter: Mapping[str, Any] | bool) -> None:
@@ -86,7 +79,9 @@ async def _dispatch_pending(conn: RunnerConnection, tour: Tournament) -> None:
             wv = versions.get(doc.white_version_id)
             bv = versions.get(doc.black_version_id)
             if wv is None or bv is None:
-                await mark_aborted(doc, "engine version missing")
+                await lifecycle.abort_pending(
+                    Game.id == doc.id, reason="engine version missing"
+                )
                 continue
             try:
                 await games.schedule_game(doc, conn, wv, bv)

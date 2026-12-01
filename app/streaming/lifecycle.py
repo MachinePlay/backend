@@ -1,7 +1,8 @@
-"""Persisting stream events, and the single terminal path for ending games."""
+"""Persisting stream events, and ending games."""
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 from uuid import UUID
 
 from machineplay import schemas
@@ -24,7 +25,7 @@ def on_game_finished(hook: GameFinishedHook) -> None:
 
 
 async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
-    """Single terminal path for runner-reported ends and server-side aborts."""
+    """Single terminal path, runner-reported or server-side, for a playing game."""
     connections.untrack_game(game_id)
     game = game_registry.unregister(game_id)
     await persist_event(game_id, event)
@@ -43,8 +44,14 @@ async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
 
 
 async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
-    """Abort a playing game; no-op for one that already ended."""
+    """Abort a playing game and have its runner, if online, kill the containers;
+    a game that already ended keeps its result."""
     doc = await Game.get(game_id)
+    # Before `finish_game` dispatches the next game, and with no await until it
+    # untracks this one, so the runner's answer can't end the game first.
+    conn = connections.find_by_game(game_id)
+    if conn is not None:
+        conn.scheduled_commands.put_nowait(schemas.StopGame(game_id=game_id))
     if doc is None or doc.status != GameStatus.PLAYING:
         game_registry.unregister(game_id)
         connections.untrack_game(game_id)
@@ -55,6 +62,21 @@ async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
         schemas.GameEndEvent(
             result="*", pgn=None, status=GameStatus.ABORTED, reason=reason
         ),
+    )
+
+
+async def abort_pending(*games_filter: Mapping[str, Any] | bool, reason: str) -> None:
+    """Conditional on PENDING, so a game that has just been dispatched is left
+    for `abort_game`."""
+    await Game.find(*games_filter, Game.status == GameStatus.PENDING).update(
+        {
+            "$set": {
+                "status": GameStatus.ABORTED,
+                "result": "*",
+                "reason": reason,
+                "ended_at": utcnow(),
+            }
+        }
     )
 
 

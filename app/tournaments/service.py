@@ -9,7 +9,7 @@ import logging
 import random
 from uuid import UUID
 
-from machineplay.schemas import GameStatus, StopGame
+from machineplay.schemas import GameStatus
 
 from app.books import service as books
 from app.documents import ref_field, ref_id, utcnow
@@ -22,7 +22,7 @@ from app.runners import connections
 from app.runners.models import Runner
 from app.streaming import lifecycle
 from app.tournaments import queries as tournament_queries
-from app.tournaments.dispatch import dispatch_runner, mark_aborted
+from app.tournaments.dispatch import dispatch_runner
 from app.tournaments.models import (
     Tournament,
     TournamentFormat,
@@ -146,17 +146,10 @@ async def abort_tournament(tour: Tournament, reason: str) -> None:
     tour.ended_at = utcnow()
     await tour.save()
 
+    # Pending first: one dispatched meanwhile is then found playing.
+    await lifecycle.abort_pending(ref_field(Game.tournament) == tour.id, reason=reason)
     playing = await Game.find(
         ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
     ).to_list()
     for doc in playing:
-        conn = connections.find_by_game(doc.id)
         await lifecycle.abort_game(doc.id, reason=reason)
-        if conn is not None:
-            await conn.scheduled_commands.put(StopGame(game_id=doc.id))
-
-    pending = await Game.find(
-        ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PENDING
-    ).to_list()
-    for doc in pending:
-        await mark_aborted(doc, reason)

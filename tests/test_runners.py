@@ -61,13 +61,19 @@ async def test_stale_connection_cleanup_keeps_reconnected_runner_online() -> Non
     old = connections.mark_online(runner_id, max_games=4)
     new = connections.mark_online(runner_id, max_games=4)  # reconnect supersedes
 
-    assert connections.mark_offline(old) is False  # stale cleanup is a no-op
+    events = streams.runner_stream.subscribe()
+    connections.mark_offline(old)  # stale cleanup is a no-op
+    assert events.empty()
     assert connections.get_online(runner_id) is new
     assert connections.is_current(new)
     assert not connections.is_current(old)
 
-    assert connections.mark_offline(new) is True
+    connections.mark_offline(new)
     assert not connections.is_current(new)
+    event = events.get_nowait()
+    assert event.runner_id == runner_id
+    assert event.online is False
+    streams.runner_stream.unsubscribe(events)
 
 
 async def test_get_runner_detail() -> None:

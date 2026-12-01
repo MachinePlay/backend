@@ -207,7 +207,6 @@ async def _can_cancel(user: User, doc: Game) -> bool:
 
 
 async def cancel_game(user: User, game_id: UUID) -> None:
-    """Abort a playing game and tell its runner to kill the containers."""
     doc = await game_queries.get_game(game_id)
     if not await _can_cancel(user, doc):
         raise ForbiddenError(
@@ -215,8 +214,5 @@ async def cancel_game(user: User, game_id: UUID) -> None:
         )
     if doc.status != schemas.GameStatus.PLAYING:
         raise ConflictError("game is not playing")
-    runner = connections.find_by_game(game_id)
     logger.info("cancel_game game=%s by user=%s", game_id, user.login)
     await lifecycle.abort_game(game_id, reason="cancelled")
-    if runner is not None:
-        await runner.scheduled_commands.put(schemas.StopGame(game_id=game_id))

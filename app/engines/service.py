@@ -1,13 +1,15 @@
 """Registering pushed images, editing and deletion."""
 
 import logging
+from contextlib import AbstractContextManager, suppress
 from uuid import UUID
 
 from beanie.operators import And, In, Or
 from machineplay.schemas import GameStatus
+from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
-from app.documents import ref_field, ref_id
+from app.documents import ref_field, ref_id, unique_or_conflict
 from app.engines.models import Engine, EngineVersion
 from app.engines.schemas import (
     EngineRegisterRequest,
@@ -65,26 +67,26 @@ async def resolve_version(engine: Engine, version_id: UUID | None) -> EngineVers
     return version
 
 
+def _version_conflict(engine: Engine, label: str) -> AbstractContextManager[None]:
+    return unique_or_conflict(
+        f"version {label!r} already exists for {engine.owner_login}/{engine.name}"
+    )
+
+
 async def edit_engine(user: User, engine: Engine, patch: EngineUpdateRequest) -> Engine:
     """Renaming moves only the URL: versions keep their pushed repository, and
     an upload under the old name creates a fresh engine."""
     _require_owner(user, engine, "edit an engine")
 
     if patch.name is not None:
-        name = patch.name
-        if name != engine.name:
-            clash = await Engine.find_one(
-                ref_field(Engine.owner) == ref_id(engine.owner), Engine.name == name
-            )
-            if clash is not None:
-                raise ConflictError(f"{engine.owner_login}/{name} already exists")
-            engine.name = name
+        engine.name = patch.name
     if patch.description is not None:
         engine.description = patch.description
     if patch.tags is not None:
         engine.tags = patch.tags
 
-    await engine.save()
+    with unique_or_conflict(f"{engine.owner_login}/{engine.name} already exists"):
+        await engine.save()
     logger.info("edited engine %s/%s id=%s", engine.owner_login, engine.name, engine.id)
     return engine
 
@@ -95,28 +97,19 @@ async def edit_version(
     _require_owner(user, engine, "edit a version")
     version = await version_by_id(engine, version_id)
 
-    if patch.version is not None:
-        label = patch.version
-        if label != version.version:
-            clash = await EngineVersion.find_one(
-                ref_field(EngineVersion.engine) == engine.id,
-                EngineVersion.version == label,
-            )
-            if clash is not None:
-                raise ConflictError(
-                    f"version {label!r} already exists for "
-                    f"{engine.owner_login}/{engine.name}"
-                )
-            logger.info(
-                "renamed %s/%s version %s -> %s (id=%s)",
-                engine.owner_login,
-                engine.name,
-                version.version,
-                label,
-                version.id,
-            )
-            version.version = label
+    old, new = version.version, patch.version
+    if new is not None and new != old:
+        version.version = new
+        with _version_conflict(engine, new):
             await version.save()
+        logger.info(
+            "renamed %s/%s version %s -> %s (id=%s)",
+            engine.owner_login,
+            engine.name,
+            old,
+            new,
+            version.id,
+        )
 
     return version
 
@@ -233,6 +226,19 @@ async def _delete_engines(engines: list[Engine]) -> None:
     await _delete_manifests(versions)
 
 
+async def _get_or_create(owner: User, name: str) -> Engine:
+    with suppress(NotFoundError):
+        return await by_name(owner, name)
+    engine = Engine(name=name, owner=owner, owner_login=owner.login)
+    try:
+        await engine.insert()
+    except DuplicateKeyError:
+        # A concurrent first upload created it.
+        return await by_name(owner, name)
+    logger.info("created engine %s/%s id=%s", owner.login, name, engine.id)
+    return engine
+
+
 async def register_version(
     user: User, payload: EngineRegisterRequest
 ) -> EngineRegisterResponse:
@@ -248,22 +254,7 @@ async def register_version(
     if repository.split("/", 1)[0] != namespace:
         raise InvalidError(f"repository must be namespaced under {namespace!r}")
 
-    engine = await Engine.find_one(
-        ref_field(Engine.owner) == user.id, Engine.name == name
-    )
-    if engine is None:
-        engine = Engine(name=name, owner=user, owner_login=user.login)
-        await engine.insert()
-        logger.info("created engine %s/%s id=%s", user.login, name, engine.id)
-
-    existing = await EngineVersion.find_one(
-        ref_field(EngineVersion.engine) == engine.id, EngineVersion.version == version
-    )
-    if existing is not None:
-        raise ConflictError(
-            f"version {version!r} already exists for {user.login}/{name}"
-        )
-
+    engine = await _get_or_create(user, name)
     doc = EngineVersion(
         engine=engine,
         version=version,
@@ -271,7 +262,8 @@ async def register_version(
         image_digest=digest,
         size_bytes=payload.size_bytes,
     )
-    await doc.insert()
+    with _version_conflict(engine, version):
+        await doc.insert()
     logger.info(
         "registered %s/%s version=%s image=%s@%s",
         user.login,

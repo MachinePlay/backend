@@ -49,6 +49,8 @@ Every error response has the shape of `ErrorOut` (`app/errors.py`). Raise an
 exception from `app/exceptions.py`: `InvalidError` (422) when the request itself
 is wrong, `NotFoundError` (404) only for what the URL names, `ConflictError`
 (409) when the request clashes with existing state.
+Where a unique index guards a write, wrap the write in `unique_or_conflict`
+(`app/documents.py`) instead of checking first: a check can race.
 
 To keep imports from going in circles, `__init__.py` stays empty, models import
 only other models, and queries never import a service that imports queries.

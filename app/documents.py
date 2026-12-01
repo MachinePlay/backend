@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -5,6 +7,9 @@ from uuid import UUID, uuid4
 from beanie import Document, Link
 from beanie.odm.fields import ExpressionField
 from pydantic import Field
+from pymongo.errors import DuplicateKeyError
+
+from app.exceptions import ConflictError
 
 
 def utcnow() -> datetime:
@@ -13,6 +18,15 @@ def utcnow() -> datetime:
 
 class UUIDDocument(Document):
     id: UUID = Field(default_factory=uuid4)  # type: ignore[assignment]
+
+
+@contextmanager
+def unique_or_conflict(message: str) -> Iterator[None]:
+    """Around a write: a unique index's refusal becomes a ConflictError."""
+    try:
+        yield
+    except DuplicateKeyError as exc:
+        raise ConflictError(message) from exc
 
 
 def ref_id(link: Link[Any] | Document) -> UUID:

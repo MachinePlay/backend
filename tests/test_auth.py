@@ -1,10 +1,11 @@
+import asyncio
 import json
 from base64 import b64encode
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from itsdangerous import TimestampSigner
 
 from app.auth.models import ApiToken
@@ -85,6 +86,29 @@ async def test_register_rejects_invalid_and_taken_handles() -> None:
             client.cookies.set("session", _session_cookie(PENDING))
             resp = await client.post("/auth/register", json={"login": taken})
         assert resp.status_code == 409, taken
+
+
+async def _register(github_id: int, login: str) -> Response:
+    pending = {**PENDING["pending_signup"], "github_id": github_id}
+    async with _client() as client:
+        client.cookies.set("session", _session_cookie({"pending_signup": pending}))
+        return await client.post("/auth/register", json={"login": login})
+
+
+async def test_register_again_logs_in_the_existing_user() -> None:
+    assert (await _register(1, "bob")).status_code == 200
+    for login in ["bob", "other"]:
+        again = await _register(1, login)
+        assert (again.status_code, again.json()["login"]) == (200, "bob")
+    assert await User.count() == 1
+
+
+async def test_concurrent_registers_of_one_handle_conflict() -> None:
+    responses = await asyncio.gather(_register(1, "bob"), _register(2, "bob"))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    [loser] = [r for r in responses if r.status_code == 409]
+    assert loser.json()["error"]["message"] == "handle 'bob' is already taken"
+    assert await User.count() == 1
 
 
 async def test_token_list_and_revoke() -> None:

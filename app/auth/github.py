@@ -15,7 +15,8 @@ import httpx
 
 from app.auth.schemas import PendingSignupOut
 from app.config import settings
-from app.exceptions import AppException, AuthError
+from app.documents import unique_or_conflict
+from app.exceptions import AppException, AuthError, ConflictError
 from app.users.models import User
 from app.users.service import require_free_handle
 
@@ -122,19 +123,24 @@ async def register(session: Session, requested_login: str) -> User:
     if not pending:
         raise AuthError("no signup in progress")
 
-    # Another tab may have finished this signup already.
-    user = await User.find_one(User.github_id == pending["github_id"])
-    if user is None:
-        login = requested_login.strip().lower()
+    login = requested_login.strip().lower()
+    user = User(
+        github_id=pending["github_id"],
+        login=login,
+        name=pending.get("name"),
+        avatar_url=pending.get("avatar_url", ""),
+    )
+    try:
         await require_free_handle(login)
-        user = User(
-            github_id=pending["github_id"],
-            login=login,
-            name=pending.get("name"),
-            avatar_url=pending.get("avatar_url", ""),
-        )
-        await user.insert()
+        with unique_or_conflict(f"handle {login!r} is already taken"):
+            await user.insert()
         logger.info("registered new user login=%s id=%s", user.login, user.id)
+    except ConflictError:
+        # Another tab may have finished this signup already.
+        existing = await User.find_one(User.github_id == pending["github_id"])
+        if existing is None:
+            raise
+        user = existing
 
     session.pop("pending_signup", None)
     session["user_id"] = str(user.id)

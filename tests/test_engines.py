@@ -1,10 +1,11 @@
+import asyncio
 import json
 from base64 import b64encode
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from itsdangerous import TimestampSigner
 from machineplay.schemas import GameStatus
 
@@ -332,6 +333,86 @@ async def test_rename_version_rejects_bad_labels_and_clashes() -> None:
 
     unchanged = await EngineVersion.get(v1.id)
     assert unchanged is not None and unchanged.version == "v1"
+
+
+async def _upload(user: User, version: str) -> Response:
+    token = await mint_token(user)
+    async with _client() as client:
+        return await client.post(
+            "/engine/register",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "name": "sf",
+                "version": version,
+                "repository": f"{user.login}/sf",
+                "digest": "sha256:" + "a" * 64,
+                "size_bytes": 1,
+            },
+        )
+
+
+async def test_concurrent_uploads_of_one_version_conflict() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+
+    responses = await asyncio.gather(_upload(alice, "v1"), _upload(alice, "v1"))
+
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    [loser] = [r for r in responses if r.status_code == 409]
+    assert (
+        loser.json()["error"]["message"] == "version 'v1' already exists for alice/sf"
+    )
+
+
+async def test_concurrent_first_uploads_share_the_engine() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+
+    responses = await asyncio.gather(_upload(alice, "v1"), _upload(alice, "v2"))
+
+    assert [r.status_code for r in responses] == [200, 200]
+    assert await Engine.count() == 1
+    assert await EngineVersion.count() == 2
+
+
+async def test_concurrent_renames_to_one_name_conflict() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    await _engine_with_version(alice, "sf")
+    await _engine_with_version(alice, "lc0")
+
+    async with _client(as_user=alice) as client:
+        responses = await asyncio.gather(
+            client.patch("/user/alice/sf", json={"name": "new"}),
+            client.patch("/user/alice/lc0", json={"name": "new"}),
+        )
+
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    [loser] = [r for r in responses if r.status_code == 409]
+    assert loser.json()["error"]["message"] == "alice/new already exists"
+
+
+async def test_concurrent_version_renames_to_one_label_conflict() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    engine = await _engine_with_version(alice, "sf")
+    v1 = await _only_version(engine)
+    v2 = await EngineVersion(
+        engine=engine,
+        version="v2",
+        image_repository="alice/sf",
+        image_digest="sha256:bbb",
+    ).insert()
+
+    async with _client(as_user=alice) as client:
+        responses = await asyncio.gather(
+            *(
+                client.patch(f"/user/alice/sf/version/{v.id}", json={"version": "v3"})
+                for v in (v1, v2)
+            )
+        )
+
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    [loser] = [r for r in responses if r.status_code == 409]
+    assert (
+        loser.json()["error"]["message"] == "version 'v3' already exists for alice/sf"
+    )
 
 
 async def test_rename_version_requires_owner_or_admin() -> None:

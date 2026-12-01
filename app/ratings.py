@@ -16,14 +16,12 @@ from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
 from app import glicko2, streaming
-from app.exceptions import ForbiddenError
 from app.models import (
     EngineVersion,
     Game,
     Rating,
     RatingCategory,
     RatingChange,
-    User,
     ref_id,
     utcnow,
 )
@@ -88,12 +86,6 @@ async def rebuild() -> int:
         count = await _rate_unrated()
     logger.info("rebuilt ratings from %d game(s)", count)
     return count
-
-
-async def rebuild_as(user: User) -> int:
-    if not user.is_admin:
-        raise ForbiddenError("only admins can rebuild ratings")
-    return await rebuild()
 
 
 async def _rate_unrated() -> int:

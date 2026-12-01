@@ -2,10 +2,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from machineplay.schemas import GameEndEvent, GameStatus
 
 from app import engines, glicko2, ratings, runners, streaming, tournaments
-from app.exceptions import ForbiddenError
+from app.auth import mint_token
+from app.main import app
 from app.models import (
     Engine,
     EngineVersion,
@@ -252,10 +254,17 @@ async def test_rebuild_reproduces_live_ratings(alice: User) -> None:
 
 
 async def test_rebuild_is_admin_only(alice: User) -> None:
-    with pytest.raises(ForbiddenError):
-        await ratings.rebuild_as(alice)
-    alice.is_admin = True
-    assert await ratings.rebuild_as(alice) == 0
+    path = "/admin/ratings/rebuild"
+    headers = {"Authorization": f"Bearer {await mint_token(alice)}"}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        assert (await client.post(path)).status_code == 401
+        assert (await client.post(path, headers=headers)).status_code == 403
+        await alice.set({User.is_admin: True})
+        resp = await client.post(path, headers=headers)
+    assert resp.status_code == 200
+    assert resp.json() == {"games": 0}
 
 
 async def _online_runner(user: User) -> runners.RunnerConnection:

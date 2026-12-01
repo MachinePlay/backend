@@ -22,7 +22,13 @@ from fastapi import Depends, Request
 
 from app import users
 from app.config import settings
-from app.exceptions import AppException, AuthError, ConflictError, NotFoundError
+from app.exceptions import (
+    AppException,
+    AuthError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+)
 from app.models import ApiToken, User, ref_field, ref_id, utcnow
 from app.schemas import PendingSignupOut
 
@@ -159,6 +165,12 @@ async def require_token_user(request: Request) -> User:
 
 CurrentUser = Annotated[User, Depends(require_user)]
 TokenUser = Annotated[User, Depends(require_token_user)]
+
+
+async def require_admin(user: CurrentUser) -> User:
+    if not user.is_admin:
+        raise ForbiddenError("admins only")
+    return user
 
 
 async def user_from_basic(request: Request) -> User | None:

@@ -5,7 +5,7 @@ from collections.abc import AsyncIterable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, WebSocket
+from fastapi import APIRouter, Depends, Query, Request, WebSocket
 from fastapi.responses import RedirectResponse
 from fastapi.sse import EventSourceResponse
 from machineplay import schemas
@@ -339,15 +339,13 @@ async def list_books() -> list[BookOut]:
     ]
 
 
-admin_router = APIRouter(tags=["Admin"])
+admin_router = APIRouter(tags=["Admin"], dependencies=[Depends(auth.require_admin)])
 
 
 @admin_router.post("/admin/ratings/rebuild", response_model=RebuildRatingsOut)
-async def rebuild_ratings(
-    user: auth.CurrentUser,
-) -> RebuildRatingsOut:
+async def rebuild_ratings() -> RebuildRatingsOut:
     """Forget every rating and replay all rated games in end order."""
-    return RebuildRatingsOut(games=await ratings.rebuild_as(user))
+    return RebuildRatingsOut(games=await ratings.rebuild())
 
 
 streaming_router = APIRouter(tags=["Live streaming"])

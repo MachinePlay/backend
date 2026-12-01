@@ -70,7 +70,7 @@ class LiveGame(Broadcast[schemas.GameStreamEvent]):
         self.game_id = game_id
         self.uci_lines: deque[schemas.UciLine] = deque(maxlen=self.UCI_TAIL)
 
-    async def broadcast(self, event: schemas.GameStreamEvent) -> None:
+    def broadcast(self, event: schemas.GameStreamEvent) -> None:
         if isinstance(event, schemas.UciLogEvent):
             self.uci_lines.extend(event.lines)
         self._publish(event)

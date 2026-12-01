@@ -69,7 +69,7 @@ async def runner_session(ws: WebSocket) -> None:
                         logger.warning("event for unregistered game_id=%s", game_id)
                         continue
                     await persist_event(game_id, event)
-                    await game.broadcast(event)
+                    game.broadcast(event)
                     await live_stream.broadcast(game_id, event)
                 case schemas.Telemetry() as telemetry:
                     runner.update_telemetry(telemetry)

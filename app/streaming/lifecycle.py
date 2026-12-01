@@ -33,7 +33,7 @@ async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
             await Game.find_one(Game.id == game_id).update(
                 {"$set": {"uci_tail": [line.model_dump() for line in game.uci_lines]}}
             )
-        await game.broadcast(event)
+        game.broadcast(event)
     await live_stream.broadcast(game_id, event)
     for hook in _game_finished_hooks:
         try:

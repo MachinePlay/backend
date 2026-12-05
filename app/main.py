@@ -21,6 +21,7 @@ from app.registry import service as registry
 from app.registry.router import router as registry_router
 from app.runners import connections
 from app.runners.router import router as runners_router
+from app.seo.router import router as seo_router
 from app.streaming import lifecycle
 from app.streaming.router import router as streaming_router
 from app.tournaments import dispatch
@@ -167,3 +168,4 @@ app.include_router(books_router)
 app.include_router(ratings_router)
 app.include_router(play_router)
 app.include_router(streaming_router)
+app.include_router(seo_router)

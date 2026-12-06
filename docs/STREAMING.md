@@ -16,8 +16,8 @@ do about it. Read this before touching `app/streaming/`,
 - [9. Plan](#9-plan)
 - [10. Open questions](#10-open-questions)
 
-Sections 1–8 describe the code at backend `6e75551`, runner `bc4f07e`
-(2026-11-30). Section 9 is not built. Evidence is marked: **[ran]** reproduced on
+Sections 1–8 describe the code at backend `0e2b930`, runner `5bedc21`
+(2026-12-06). Section 9 is not built. Evidence is marked: **[ran]** reproduced on
 a local stack, **[prod]** seen in the production journal, **[read]** from reading
 the code only, as is anything unmarked.
 
@@ -182,6 +182,10 @@ frames, discriminated on `cmd`, and on `type` inside a game event.
   a slow Mongo write or end-of-game hook delays the others.
 - **No version anywhere.** The backend cannot tell which runner release it talks to.
 
+`/play/ws` (human games, `app/play/`) is a separate socket. Its `Hello` carries an
+integer `protocol`, and both sides already skip unknown messages; P6 replaces the
+integer.
+
 ### Backend → browser: SSE
 
 | Endpoint | First thing sent | Queue | Used by |
@@ -263,9 +267,10 @@ Change these on purpose, not by accident.
 | P3 | **A game id is one play, never reused.** A retry is a new `Game` | removes stale-event, stale-board and container-name problems without touching the protocol |
 | P4 | **Every state change is conditional** on the state it leaves (`PLAYING → …`) | two endings race, one wins, hooks run once |
 | P5 | **Unknown messages are logged and skipped**, both sides | otherwise no message can ever be added |
-| P6 | **The runner wire protocol is the exception to "backward compatibility is worth nothing".** Additive changes only; a breaking one bumps the protocol number; the backend supports the current and previous | it is the only API whose clients we can't redeploy |
-| P7 | **Backend first.** The backend understands a message before any runner sends it, and sends a command only to runners new enough | makes the two deploys independent |
-| P8 | **An outdated runner keeps its socket and its games, and gets no new ones** | its owner sees "update required" instead of a crash loop; works on every release already out there |
+| P6 | **One protocol version, `MAJOR.MINOR`, for `/ws` and `/play/ws`**, apart from the package version. MINOR: a new message, command or optional field. MAJOR: anything removed, renamed or changed in meaning. The first change after a release bumps it on `main`; later ones until the next release share it | one package ships both clients, so one number; the package version moves for reasons the wire doesn't care about |
+| P7 | **The wire protocol is the exception to "backward compatibility is worth nothing".** The backend supports only the current major until a volunteer runner exists, then the current and previous | it is the only API whose clients we can't redeploy |
+| P8 | **Backend first.** The backend understands a message before any client sends it, and sends a command only to clients whose minor is new enough. It doesn't send its own version: it is never older than a client | makes the deploys independent; the minor does what a capability list would |
+| P9 | **A client below `MIN_PROTOCOL` is refused** after its first message, with close code `REFUSED` and "upgrade machineplay"; a client that sends no version is `0.0` | no outside runner exists, so refusing costs nothing; keeping an old runner's games while giving it no new ones can wait until one does |
 
 **When Redis?** Only when one process isn't enough, and the box comes first: the
 official runner's engines and the backend share one core today. Two processes would
@@ -288,7 +293,7 @@ fan-out" (many processes) is the cheaper cut, with pub/sub between them and
 | Backend restarts | Reconnect gets 502 from nginx if it lands inside the gap; EventSource then closes **for good** (HTML spec). Prod gap: 1–2 s, 5–7 s with a migration **[prod]**; Chrome retries after ~3 s | bug 6 |
 | …and lands after the gap | Game isn't on the bus, so the viewer is told `game_end`, status `ended`, no result, even if it is pending or playing **[ran]** | bug 5 |
 | Slow viewer | Queue full, move dropped, board wrong until reload **[read]** | bug 7 |
-| Frontend deploy | Live pages unaffected. `rsync --delete` removes old chunks, so an open tab can fail to load the docs page **[read]** | harmless to games |
+| Frontend deploy | Restarts `machineplay-web`, but SSE goes straight to the API, so live pages are unaffected **[read]** | fine |
 
 ### Between backend and runner
 
@@ -355,14 +360,14 @@ sequenceDiagram
 | --- | --- | --- |
 | 1 | Any disconnect or restart throws away every in-flight game and unsent result | phase 1 |
 | 2 | **One unknown message ends the session (backend) or the process (runner).** The protocol can't be extended while this is deployed, and every runner on PyPI has it. The backend's `Introduction` parse fails the same way and has no timeout | phase 0 |
-| 3 | **A 0.2.0 runner, PyPI's newest until 0.3.0 (2026-12-01), ignores `StartGame.opening`**, plays from the initial position, and the backend records the dealt opening anyway: wrong games that could be rated. Nothing refuses one yet. No outside runner has connected as of 2026-11-30 **[prod]** | phase 0: P8 |
+| 3 | **A runner up to 0.2.0 ignores `StartGame.opening`**, plays from the initial position, and the backend records the dealt opening anyway: wrong games that could be rated. Nothing refuses one yet. Prod has only the official runner and `frostmourne` (ours, offline since 2026-08) **[prod]** | phase 0: P9 |
 | 4 | `finish_game` isn't conditional: two endings both apply, and a cancelled game can keep a rating change | phase 0 (P4) |
 | 5 | `/stream/game` for a game that isn't on the bus yields `GameEndEvent(result, pgn)`: status defaults to `ended`, no reason, and the final moves never arrive. Also hit when a game ends between the page's fetch and opening the stream | phase 0 |
 | 6 | EventSource never recovers from a 502 | phase 0: socket activation + a reconnect wrapper |
 | 7 | A full subscriber queue drops moves (`Broadcast._publish`); the client doesn't notice the gap | phase 0: close the stream instead |
 | 8 | A retry reuses the id: a viewer who joins before the new `fen` keeps the old board and skips the new moves **[ran]**, `pgn`/`moves` aren't reset, container names collide | phase 1 (P3) |
 | 9 | Games stuck in `PLAYING`/`PENDING`: drop during `schedule_game` (its `is_current` check runs before the awaited update, so cleanup sees `PENDING` and skips the game, then the update sets `PLAYING`), Mongo failure in cleanup, crash before scheduling | phase 0 partly; the phase 1 reaper for all |
-| 10 | A killed runner leaves orphans, and nothing sweeps on start | phase 1 sweep, phase 3 adopts instead |
+| 10 | A killed runner leaves orphans, and nothing sweeps on start | phase 1 sweep |
 | 11 | Retries are unlimited | phase 1: cap, count on the retry link |
 | 12 | The list streams (Home, tournament, runners) don't catch up after a reconnect; Home's game list has nothing else refreshing it, and the runners page misses a runner going offline (the snapshot lists only online ones) | phase 0 |
 | 13 | The backend resends its UCI buffer on reconnect and `useGame` appends it to what is already shown | phase 0 |
@@ -383,8 +388,8 @@ sequenceDiagram
 Until phase 1, look first:
 
 ```sh
-curl -s https://api.machineplay.org/game?limit=1 |
-  jq -r '.[] | select(.status == "playing") | "\(.white_name) vs \(.black_name) tc=\(.tc)"'
+curl -s https://api.machineplay.org/runners |
+  jq -r '.[] | select(.active_games > 0) | "\(.name): \(.active_games)"'
 ```
 
 ## 9. Plan
@@ -396,8 +401,7 @@ flowchart LR
     P0["Phase 0<br/>Make change possible<br/><i>tolerate, version, release</i>"]
     P1["Phase 1<br/>Resume<br/><i>backend restarts are free</i>"]
     P2["Phase 2<br/>Drain<br/><i>runner restarts are polite</i>"]
-    P3["Phase 3<br/>Reattach<br/><i>runner restarts are free</i>"]
-    P0 --> P1 --> P2 --> P3
+    P0 --> P1 --> P2
 ```
 
 | | Backend restart | Network blip | Runner update | Runner crash |
@@ -405,26 +409,26 @@ flowchart LR
 | Today | restart all | restart all | restart all | restart all, orphans |
 | Phase 1 | **nothing lost** | **nothing lost** | restart all | restart all, swept |
 | Phase 2 | nothing lost | nothing lost | **waits for games** | restart all, swept |
-| Phase 3 | nothing lost | nothing lost | **nothing lost** | **nothing lost** |
 
 A machine reboot or a Docker daemon restart still kills games in every phase.
 
 ### Phase 0: make change possible
 
-Do this first. Every runner installed before it is one we can't talk to properly
-later.
+Do this first: it is what lets the protocol change later.
 
-- [ ] Both receivers: on `ValidationError`, log and continue (P5). Timeout on the intro.
-- [ ] `Introduction` gains `protocol: int = 0` and `version: str = ""`; store both on
-      `Runner`, show them on its page. `0` means "0.3.0 or older".
-- [ ] `MIN_PROTOCOL` in the backend: below it, no dispatch and a clear error to whoever
-      picked that runner (P8).
-- [ ] Publish the runner with these as 0.4.0 (0.3.0 only added `machineplay play`).
-      Bump on every runner change: the prod runner runs the tip of main, whatever
-      version it says.
-- [ ] Contract tests: check in JSON of every message each released protocol sends and
-      receives; tests assert today's schemas still parse it. This is what stops a
-      well-meant refactor from breaking volunteers.
+- [ ] Both `/ws` receivers: on `ValidationError`, log and continue (P5). Timeout on
+      the runner's intro and on play's `Hello`.
+- [ ] `PROTOCOL = "1.0"` in `machineplay`, one for both sockets (P6). `Introduction`
+      and `Hello` send it with the package version; play's integer goes. Store both
+      on `Runner`, show them on its page.
+- [ ] `MIN_PROTOCOL` in the backend, shared by both sockets (P9). The runner exits on
+      `REFUSED` with its reason, as `machineplay play` does. A runner up to 0.3.0
+      takes any close for a drop and retries every ≤30 s; harmless, and only ours
+      exist.
+- [ ] Publish as runner 0.4.0 (0.3.0 only added `machineplay play`).
+- [ ] Contract tests: check in JSON of every message each released protocol version
+      sends and receives; tests assert today's schemas still parse it. This is what
+      stops a well-meant refactor from breaking volunteers.
 - [ ] `finish_game` updates `where status == PLAYING` and skips hooks if nothing
       matched (P4). `schedule_game` re-checks `is_current` after its update and aborts
       the game if the runner is gone; if the game was aborted meanwhile, it frees the
@@ -439,7 +443,7 @@ later.
       really ended, with status and reason.
 - [ ] Slow viewer: close its stream; EventSource comes back to a snapshot.
 - [ ] Frontend: one `EventSource` wrapper that recreates a CLOSED source with backoff,
-      and checks that each `move.ply` follows. It replaces four copies of open, parse and
+      and checks that each `move.ply` follows. It replaces five copies of open, parse and
       close, and invalidates the page's query on every `onopen` after the first.
 - [ ] Frontend: clear `uciLines` and `nextSeq` on a `fen`; refetch a `pending` game every
       few seconds.
@@ -514,7 +518,7 @@ Runner:
 Frontend: when the game's runner is offline (`/stream/runners` already says so), show
 "runner reconnecting" and stop ticking the clock.
 
-Old runners (`protocol < 1`) send no list, so by the table their games are
+A runner whose minor predates the list sends none, so by the table its games are
 aborted and retried, as today.
 
 **`RUNNER_GRACE`: 1 hour.** A short grace buys nothing: a tournament is pinned to that
@@ -544,57 +548,24 @@ How long it takes, at worst, is the runner's own wall-clock limit:
 | 300+3 | 42 min |
 | 3600+30 | 7 h |
 
-Fine for what is played now (17 of 22 prod tournaments are 30+0.3). Useless for hours-long
-games, hence phase 3. Drain stays useful anyway: it is how a volunteer turns their
+Fine for what is played now (17 of 22 prod tournaments are 30+0.3). Hours-long games
+make an update wait hours, or lose them. Drain is also how a volunteer turns their
 machine off.
-
-### Phase 3: reattach
-
-```mermaid
-flowchart TB
-    subgraph now [Today]
-        direction TB
-        a1[runner] --> a2[fastchess] --> a3[containers]
-        a1 -. stdout pipe, temp dir .- a2
-    end
-    subgraph then [Phase 3]
-        direction TB
-        b1[runner, restartable]
-        b4[/game dir:<br/>game.json · engine.log · game.pgn · exit/]
-        b2[fastchess, own session] --> b3[containers]
-        b2 --> b4
-        b1 -. tails .-> b4
-    end
-```
-
-The runner only tails a file, so it doesn't have to be the process that started the game.
-This is how containerd's shims survive a containerd upgrade. Tried on a systemd unit with
-`KillMode=process`, fastchess in its own session and stdout to a file: the unit was
-stopped at ply 25, the game went on to ply 103 and wrote its PGN **[ran]**. With the
-default `KillMode` it died with the unit **[ran]**.
-
-- [ ] A game directory under the state dir: `game.json` (the `StartGame`, slot, pid and its
-      start time, deadline), log, PGN, output, exit code (from a small `sh -c` wrapper).
-- [ ] fastchess starts detached, with output to files: a pipe would kill it with SIGPIPE.
-- [ ] On start: for each directory, replay the log from the top without sending, then keep
-      tailing. Clocks must come from the log's timestamps, not `loop.time()`.
-- [ ] pid gone and no exit code: abort. Directory for a game nobody wants: kill, sweep.
-- [ ] `KillMode=process`.
-
-The catch: `game.json` becomes a contract between runner versions, with the same
-rules as the wire (P6).
 
 ### Considered and not planned
 
 - **Restart a game from its last position** with the remaining clocks. fastchess could be
   told to (PGN opening, per-engine `tc`), but engines lose their hash tables mid-game and it is
   no longer the same game. Not for rated play.
+- **Reattach**: fastchess runs detached and writes to a game directory, so a restarted
+  runner replays its log and keeps tailing. A game outlived its systemd unit this way
+  **[ran]**. It binds the runner to fastchess's process model and log format, and makes
+  the game directory a contract between runner versions; drain is enough.
 - **Two runner versions side by side**, old one draining while the new one takes freed slots
-  (flock per slot). Good, but it needs several sockets per runner id. Phase 3 gets more for
-  about the same effort.
+  (flock per slot). Good, but it needs several sockets per runner id.
 - **Checkpointing containers (CRIU)**: root, kernel features, fragile.
 - **Self-updating runners**: code on other people's machines changing by itself needs more
-  trust than we have earned. `update required` on the runner's page is enough for now.
+  trust than we have earned. P9's "upgrade machineplay" is enough for now.
 - **Event ids / `Last-Event-ID`, durable command queue, Redis Streams**: D5 and P2 make them
   unnecessary.
 
@@ -602,9 +573,6 @@ rules as the wire (P6).
 
 1. Phase 1 order: resume needs a runner release. Wait until 0.4.0 is out, or put resume
    *in* 0.4.0 so volunteers upgrade once?
-2. P6 softens "backward compatibility is worth nothing" in `CLAUDE.md` for the wire
-   protocol. Agreed? How many protocol versions back?
-3. Single games aren't retried. After phase 1 they are lost only when the runner itself
+2. Single games aren't retried. After phase 1 they are lost only when the runner itself
    dies. Leave it?
-4. A runner offline for an hour with a rated game: abort, or keep waiting?
-5. Will there be hours-long games soon? If not, phase 3 can wait.
+3. A runner offline for an hour with a rated game: abort, or keep waiting?

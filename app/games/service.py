@@ -9,7 +9,7 @@ from machineplay import schemas
 from machineplay.schemas import GameStatus
 
 from app.books import service as books
-from app.documents import ref_id, utcnow
+from app.documents import ref_id
 from app.engines.models import Engine, EngineVersion
 from app.engines.service import resolve_version
 from app.exceptions import (
@@ -20,7 +20,7 @@ from app.exceptions import (
 )
 from app.fields import TimeControl
 from app.games import lifecycle, live, queries as game_queries
-from app.games.models import Game
+from app.games.models import AbortReason, Game
 from app.games.schemas import StartGameRequest, StartGameResponse
 from app.runners import connections
 from app.runners.connections import RunnerConnection
@@ -65,32 +65,6 @@ def build_game(
         opening_moves=opening_moves or [],
         tc=tc,
     )
-
-
-async def create_game(
-    white: Engine,
-    black: Engine,
-    white_version: EngineVersion,
-    black_version: EngineVersion,
-    tc: TimeControl,
-    creator: User,
-    runner_id: UUID | None = None,
-    book: str | None = None,
-    opening_moves: list[str] | None = None,
-) -> Game:
-    doc = build_game(
-        white,
-        black,
-        white_version,
-        black_version,
-        tc,
-        creator,
-        runner_id,
-        book=book,
-        opening_moves=opening_moves,
-    )
-    await doc.insert()
-    return doc
 
 
 def _start_command(
@@ -157,9 +131,7 @@ async def schedule_game(
                 Game.id == doc.id,
                 from_=GameStatus.PLAYING,
                 to=GameStatus.ABORTED,
-                result="*",
-                reason="runner disconnected",
-                ended_at=utcnow(),
+                **lifecycle.aborted(AbortReason.RUNNER_DISCONNECTED),
             )
             raise RunnerUnavailableError(
                 "runner went offline", details={"runner_id": str(runner.runner_id)}
@@ -185,7 +157,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
     # A one-off game has no colour-reversed twin, so any random line will do.
     book = await books.resolve(payload.book)
     opening = random.choice(book.lines) if book is not None and book.lines else []
-    doc = await create_game(
+    doc = await build_game(
         white,
         black,
         white_version,
@@ -195,7 +167,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
         runner_id=runner.runner_id,
         book=book.slug if book is not None else None,
         opening_moves=opening,
-    )
+    ).insert()
     try:
         await schedule_game(doc, runner, white_version, black_version)
     except Exception:
@@ -225,4 +197,4 @@ async def cancel_game(user: User, game_id: UUID) -> None:
     if doc.status != GameStatus.PLAYING:
         raise ConflictError("game is not playing")
     logger.info("cancel_game game=%s by user=%s", game_id, user.login)
-    await lifecycle.abort_game(game_id, reason="cancelled")
+    await lifecycle.abort_game(game_id, AbortReason.CANCELLED)

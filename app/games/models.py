@@ -1,4 +1,5 @@
 from datetime import datetime
+from enum import StrEnum, auto
 from typing import ClassVar
 from uuid import UUID
 
@@ -21,6 +22,26 @@ class Score(BaseModel):
 
     cp: int | None = None
     mate: int | None = None
+
+
+class AbortReason(StrEnum):
+    """Why the backend aborted a game. Runners report theirs only as text."""
+
+    CANCELLED = auto()
+    TOURNAMENT_CANCELLED = auto()
+    OWNER_ACCOUNT_DELETED = auto()
+    ENGINE_VERSION_MISSING = auto()
+    RUNNER_DISCONNECTED = auto()
+    BACKEND_RESTARTED = auto()
+
+    @property
+    def retryable(self) -> bool:
+        """Infrastructure faults. Engine faults aren't: retrying them could loop."""
+        return self in (AbortReason.RUNNER_DISCONNECTED, AbortReason.BACKEND_RESTARTED)
+
+    @property
+    def text(self) -> str:
+        return self.replace("_", " ")
 
 
 def score_at(info: SearchInfo | None, ply: int) -> Score | None:
@@ -73,6 +94,8 @@ class GameFields(BaseModel):
     result: str | None = None
     # "time forfeit", "cancelled", "runner disconnected", …; None for a plain finish.
     reason: str | None = None
+    # Set with `reason` when the backend aborted the game.
+    abort_reason: AbortReason | None = None
     moves: list[str] = Field(default_factory=list)
     # The latest scored entry of `evals`, stored so lists needn't load them.
     score: Score | None = None

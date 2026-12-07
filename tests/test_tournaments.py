@@ -22,7 +22,7 @@ from app.exceptions import (
 )
 from app.fields import TimeControl
 from app.games import lifecycle, service as games
-from app.games.models import Game
+from app.games.models import AbortReason, Game
 from app.runners import connections
 from app.runners.models import Runner
 from app.streaming import streams
@@ -404,14 +404,8 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
 
         # As the WS session does on disconnect: offline, then abort its games.
         connections.mark_offline(conn)
-        await factories.finish_game(
-            playing.id,
-            GameEndEvent(
-                result="*",
-                status=GameStatus.ABORTED,
-                reason="runner disconnected",
-            ),
-        )
+        await lifecycle.abort_game(playing.id, AbortReason.RUNNER_DISCONNECTED)
+        await signals.drain()
         # Paused: nothing is counted, and the tournament is still running.
         refreshed = await Tournament.get(tour.id)
         assert refreshed is not None
@@ -448,7 +442,7 @@ async def test_requeue_leaves_a_playing_game_alone() -> None:
 
         # Even with a retryable reason, only an aborted game is requeued.
         await Game.find_one(Game.id == game_id).update(
-            {"$set": {"reason": "runner disconnected"}}
+            {"$set": {"abort_reason": AbortReason.RUNNER_DISCONNECTED}}
         )
         signals.runner_due(conn.runner_id)
         await signals.drain()
@@ -456,6 +450,38 @@ async def test_requeue_leaves_a_playing_game_alone() -> None:
         assert game is not None
         assert game.status == GameStatus.PLAYING
         assert conn.is_playing(game_id)
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_runner_reported_abort_is_not_retried() -> None:
+    user = await User(github_id=6, login="frank").insert()
+    a, b = [await _engine(user, n) for n in ("a", "b")]
+    conn = await _online_runner(user, max_games=1)
+    try:
+        await factories.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="faulty",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=_entries(a, b),
+                games_per_pairing=1,
+                runner_id=conn.runner_id,
+            ),
+        )
+        (game_id,) = conn.game_ids()
+        await factories.finish_game(
+            game_id,
+            GameEndEvent(
+                result="*", status=GameStatus.ABORTED, reason="runner disconnected"
+            ),
+        )
+        signals.runner_due(conn.runner_id)
+        await signals.drain()
+        game = await Game.get(game_id)
+        assert game is not None
+        assert (game.status, game.abort_reason) == (GameStatus.ABORTED, None)
+        assert conn.active_games == 0
     finally:
         _cleanup(conn)
 
@@ -601,14 +627,14 @@ async def test_abort_pending_leaves_a_dispatched_game_alone() -> None:
             ),
         )
         of_tour = ref_field(Game.tournament) == tour.id
-        await lifecycle.abort_pending(of_tour, reason="why")
+        await lifecycle.abort_pending(of_tour, reason=AbortReason.TOURNAMENT_CANCELLED)
 
         docs = await Game.find(of_tour).to_list()
         [playing] = [d for d in docs if d.status == GameStatus.PLAYING]
         [aborted] = [d for d in docs if d.status == GameStatus.ABORTED]
         assert conn.is_playing(playing.id)
         assert playing.ended_at is None
-        assert (aborted.result, aborted.reason) == ("*", "why")
+        assert (aborted.result, aborted.reason) == ("*", "tournament cancelled")
         assert aborted.ended_at is not None
     finally:
         _cleanup(conn)
@@ -628,7 +654,9 @@ async def test_a_game_aborted_while_dispatched_is_stopped_not_played() -> None:
     conn = await _online_runner(user, max_games=1)
     try:
         # A dispatch read it as PENDING; the abort lands before its transition.
-        await lifecycle.abort_pending(Game.id == doc.id, reason="tournament cancelled")
+        await lifecycle.abort_pending(
+            Game.id == doc.id, reason=AbortReason.TOURNAMENT_CANCELLED
+        )
         await games.schedule_game(doc, conn, wv, bv)
 
         assert isinstance(conn.outbox.get_nowait(), StartGame)
@@ -686,7 +714,7 @@ async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:
         first = conn.outbox.get_nowait()
         assert isinstance(first, StartGame)
 
-        await lifecycle.abort_game(first.game_id, reason="cancelled")
+        await lifecycle.abort_game(first.game_id, AbortReason.CANCELLED)
         await signals.drain()
 
         stop = conn.outbox.get_nowait()

@@ -15,7 +15,7 @@ from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
 from app.exceptions import ConflictError, ForbiddenError, InvalidError
 from app.games import lifecycle, service as games
-from app.games.models import Game
+from app.games.models import AbortReason, Game
 from app.runners import connections
 from app.runners.models import Runner
 from app.tournaments import queries as tournament_queries
@@ -131,11 +131,11 @@ async def cancel_tournament(user: User, tournament_id: UUID) -> None:
     if ref_id(tour.creator) != user.id and not user.is_admin:
         raise ForbiddenError("only the creator can cancel this tournament")
 
-    await abort_tournament(tour, "tournament cancelled")
+    await abort_tournament(tour, AbortReason.TOURNAMENT_CANCELLED)
     logger.info("tournament=%s cancelled by %s", tour.id, user.login)
 
 
-async def abort_tournament(tour: Tournament, reason: str) -> None:
+async def abort_tournament(tour: Tournament, reason: AbortReason) -> None:
     """`cancel_tournament` without the permission check."""
     # First, so the dispatch worker leaves its games alone.
     tour.status = TournamentStatus.ABORTED

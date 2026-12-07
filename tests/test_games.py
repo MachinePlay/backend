@@ -135,12 +135,11 @@ async def test_start_game_schedules_and_persists() -> None:
         connections.mark_offline(conn)
 
 
-async def test_create_game_pending_until_scheduled() -> None:
+async def test_a_game_is_pending_until_scheduled() -> None:
     _, user, engine, version = await _setup()
-    # create_game pins the pairing but leaves it PENDING — not on any runner yet.
-    doc = await games.create_game(
+    doc = await games.build_game(
         engine, engine, version, version, tc=TimeControl("10+0.1"), creator=user
-    )
+    ).insert()
     try:
         assert doc.status == ws_schemas.GameStatus.PENDING
         fetched = await Game.get(doc.id)

@@ -9,6 +9,7 @@ from machineplay.play_protocol import REFUSED
 from app import ws as app_ws
 from app.exceptions import NotFoundError
 from app.games.lifecycle import abort_game, finish_game, persist_event
+from app.games.models import AbortReason
 from app.runners import connections, service as runners
 from app.streaming.streams import game_registry, live_stream
 from app.tournaments import dispatch
@@ -76,5 +77,5 @@ async def runner_session(ws: WebSocket) -> None:
         connections.mark_offline(runner)
         await dispatcher.stop()
         for game_id in runner.game_ids():
-            await abort_game(game_id, reason="runner disconnected")
+            await abort_game(game_id, AbortReason.RUNNER_DISCONNECTED)
         await runners.touch_last_seen(intro.runner_id)

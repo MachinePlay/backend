@@ -208,7 +208,7 @@ async def test_delete_account_ends_its_running_tournament_and_games(
         played = await Game.find(ref_field(Game.tournament) == tour.id).to_list()
         assert len(played) == 2
         assert all(g.status == GameStatus.ABORTED for g in played)
-        assert all(g.reason == REASON for g in played)
+        assert all(g.abort_reason == REASON for g in played)
         assert all(g.ended_at is not None for g in played)
 
         # The runner was told to kill the containers of the live one.
@@ -232,7 +232,7 @@ async def test_delete_account_ends_a_standalone_game_of_its_engines(
     stored = await Game.get(game.id)
     assert stored is not None
     assert stored.status == GameStatus.ABORTED
-    assert stored.reason == REASON
+    assert stored.abort_reason == REASON
 
 
 async def test_delete_account_stops_someone_elses_tournament_on_its_runner(

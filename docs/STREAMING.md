@@ -233,9 +233,10 @@ to life under the same id (bugs 4 and 8).
   stops with its session, fills free slots, oldest tournament first, in
   `tournament_seq` order. It runs when the runner connects, and a tournament's
   creation or the end of any game on the runner wakes it (`app/signals.py`).
-- **Retries:** games aborted with `runner disconnected` or `backend restarted` go back
-  to `PENDING` on the worker's next pass, which for a runner that left is its
-  reconnect, without a limit. Engine faults stay `ABORTED`.
+- **Retries:** games the backend aborted for a `retryable` `AbortReason`
+  (`runner_disconnected`, `backend_restarted`) go back to `PENDING` on the
+  worker's next pass, which for a runner that left is its reconnect, without a
+  limit. Engine faults, and any abort a runner reports, stay `ABORTED`.
 - **Ratings** have one global worker, woken by every result. A tournament's last
   pass rates before marking it `COMPLETED`, since its page stops polling then.
 - **Capacity** is `RunnerConnection._game_ids`. `schedule_game` checks and reserves with

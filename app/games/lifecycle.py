@@ -12,7 +12,7 @@ from machineplay.schemas import GameStatus
 from app import signals
 from app.documents import utcnow
 from app.games import live
-from app.games.models import Game, latest_score, score_at
+from app.games.models import AbortReason, Game, latest_score, score_at
 from app.streaming.streams import live_stream
 
 logger = logging.getLogger(__name__)
@@ -35,13 +35,28 @@ async def transition(
     return int(result.modified_count)
 
 
-async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
+def aborted(reason: AbortReason) -> dict[str, object]:
+    """The fields an abort sets, for `transition`."""
+    return {
+        "result": "*",
+        "reason": reason.text,
+        "abort_reason": reason,
+        "ended_at": utcnow(),
+    }
+
+
+async def finish_game(
+    game_id: UUID,
+    event: schemas.GameEndEvent,
+    abort_reason: AbortReason | None = None,
+) -> None:
     """Single terminal path, runner-reported or server-side, for a playing game.
     Only the first ending applies, and only it wakes the workers."""
     game = await live.release(game_id)
     fields: dict[str, object] = {
         "result": event.result,
         "reason": event.reason,
+        "abort_reason": abort_reason,
         "ended_at": utcnow(),
     }
     if event.pgn is not None:
@@ -67,7 +82,7 @@ async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
     live_stream.broadcast(game_id, event)
 
 
-async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
+async def abort_game(game_id: UUID, reason: AbortReason) -> None:
     """Abort a playing game and have its runner, if online, kill the containers;
     a game that already ended keeps its result."""
     doc = await Game.get(game_id)
@@ -82,23 +97,26 @@ async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
     await finish_game(
         game_id,
         schemas.GameEndEvent(
-            result="*", pgn=None, status=GameStatus.ABORTED, reason=reason
+            result="*", pgn=None, status=GameStatus.ABORTED, reason=reason.text
         ),
+        abort_reason=reason,
     )
 
 
-async def abort_pending(*games_filter: Mapping[str, Any] | bool, reason: str) -> None:
+async def abort_pending(
+    *games_filter: Mapping[str, Any] | bool, reason: AbortReason
+) -> None:
     await transition(
         *games_filter,
         from_=GameStatus.PENDING,
         to=GameStatus.ABORTED,
-        result="*",
-        reason=reason,
-        ended_at=utcnow(),
+        **aborted(reason),
     )
 
 
-async def abort_games(*games_filter: Mapping[str, Any] | bool, reason: str) -> None:
+async def abort_games(
+    *games_filter: Mapping[str, Any] | bool, reason: AbortReason
+) -> None:
     """Abort pending and playing games. Pending first, or ending a playing game
     could dispatch one of them."""
     await abort_pending(*games_filter, reason=reason)
@@ -115,9 +133,7 @@ async def abort_orphan_games() -> None:
     count = await transition(
         from_=GameStatus.PLAYING,
         to=GameStatus.ABORTED,
-        result="*",
-        reason="backend restarted",
-        ended_at=utcnow(),
+        **aborted(AbortReason.BACKEND_RESTARTED),
     )
     if count:
         logger.info("aborted %d orphan game(s) on startup", count)

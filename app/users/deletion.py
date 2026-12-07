@@ -17,7 +17,7 @@ from app.documents import ref_field
 from app.engines import service as engines
 from app.engines.models import Engine
 from app.games import lifecycle, queries as game_queries
-from app.games.models import Game
+from app.games.models import AbortReason, Game
 from app.play import service as play
 from app.runners import connections
 from app.runners.models import Runner
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # credit for the old account's tournaments.
 DELETED_LOGIN = "[deleted]"
 
-REASON = "owner account deleted"
+REASON = AbortReason.OWNER_ACCOUNT_DELETED
 
 
 async def delete_account(user: User) -> None:

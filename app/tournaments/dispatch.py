@@ -15,7 +15,7 @@ from app.documents import ref_field, utcnow
 from app.engines.models import EngineVersion
 from app.exceptions import RunnerUnavailableError
 from app.games import lifecycle, service as games
-from app.games.models import Game
+from app.games.models import AbortReason, Game
 from app.ratings import service as ratings
 from app.runners import connections
 from app.runners.connections import RunnerConnection
@@ -23,21 +23,18 @@ from app.tournaments.models import Tournament, TournamentStatus
 
 logger = logging.getLogger(__name__)
 
-# Infrastructure aborts are retried. Engine faults stay ABORTED and don't count
-# toward standings; retrying them could loop forever.
-RETRYABLE_REASONS = ["runner disconnected", "backend restarted"]
-
 
 async def _requeue(*games_filter: Mapping[str, Any] | bool) -> None:
     """Conditional on the abort, so it can't reset a game that was dispatched
     again."""
     await lifecycle.transition(
         *games_filter,
-        In(Game.reason, RETRYABLE_REASONS),
+        In(Game.abort_reason, [r for r in AbortReason if r.retryable]),
         from_=GameStatus.ABORTED,
         to=GameStatus.PENDING,
         result=None,
         reason=None,
+        abort_reason=None,
         ended_at=None,
     )
 
@@ -75,7 +72,7 @@ async def _dispatch_pending(conn: RunnerConnection, tour: Tournament) -> None:
             bv = versions.get(doc.black_version_id)
             if wv is None or bv is None:
                 await lifecycle.abort_pending(
-                    Game.id == doc.id, reason="engine version missing"
+                    Game.id == doc.id, reason=AbortReason.ENGINE_VERSION_MISSING
                 )
                 continue
             try:

@@ -19,13 +19,12 @@ from app.exceptions import (
     RunnerUnavailableError,
 )
 from app.fields import TimeControl
-from app.games import lifecycle, queries as game_queries
+from app.games import lifecycle, live, queries as game_queries
 from app.games.models import Game
 from app.games.schemas import StartGameRequest, StartGameResponse
 from app.runners import connections
 from app.runners.connections import RunnerConnection
 from app.runners.models import Runner
-from app.streaming import streams
 from app.tournaments.models import Tournament
 from app.users.models import User
 
@@ -122,7 +121,7 @@ async def schedule_game(
 ) -> None:
     """Reserve a slot on `runner`, send it the start command, mark it PLAYING.
 
-    No await between the capacity check and `track_game`, so concurrent
+    No await between the capacity check and `go_live`, so concurrent
     schedulers can't oversubscribe a runner.
     """
     if not connections.is_current(runner):
@@ -138,36 +137,38 @@ async def schedule_game(
                 "max_games": runner.max_games,
             },
         )
-    runner.track_game(doc.id)
-    streams.game_registry.register_game(doc.id)
-    # Before the transition, so an abort's StopGame can only come after it.
-    runner.outbox.send(_start_command(doc, white_version, black_version))
-    started = await lifecycle.transition(
-        Game.id == doc.id, from_=GameStatus.PENDING, to=GameStatus.PLAYING
-    )
-    if not started:
-        logger.info("game=%s ended while being scheduled, stopping it", doc.id)
-        runner.outbox.send(schemas.StopGame(game_id=doc.id))
-        runner.untrack_game(doc.id)
-        streams.game_registry.unregister(doc.id)
-        return
-    doc.status = GameStatus.PLAYING
-    if not connections.is_current(runner):
-        # Its cleanup ran during the transition and saw a PENDING game. No
-        # hooks: the caller may hold the dispatch lock, and a reconnect requeues.
-        runner.untrack_game(doc.id)
-        streams.game_registry.unregister(doc.id)
-        await lifecycle.transition(
-            Game.id == doc.id,
-            from_=GameStatus.PLAYING,
-            to=GameStatus.ABORTED,
-            result="*",
-            reason="runner disconnected",
-            ended_at=utcnow(),
+    live.go_live(doc, runner)
+    playing = False
+    try:
+        # Before the transition, so an abort's StopGame can only come after it.
+        runner.outbox.send(_start_command(doc, white_version, black_version))
+        started = await lifecycle.transition(
+            Game.id == doc.id, from_=GameStatus.PENDING, to=GameStatus.PLAYING
         )
-        raise RunnerUnavailableError(
-            "runner went offline", details={"runner_id": str(runner.runner_id)}
-        )
+        if not started:
+            logger.info("game=%s ended while being scheduled, stopping it", doc.id)
+            runner.outbox.send(schemas.StopGame(game_id=doc.id))
+            return
+        doc.status = GameStatus.PLAYING
+        if not connections.is_current(runner):
+            # Its cleanup ran during the transition and saw a PENDING game. No
+            # hooks: the caller may hold the dispatch lock, and a reconnect
+            # requeues.
+            await lifecycle.transition(
+                Game.id == doc.id,
+                from_=GameStatus.PLAYING,
+                to=GameStatus.ABORTED,
+                result="*",
+                reason="runner disconnected",
+                ended_at=utcnow(),
+            )
+            raise RunnerUnavailableError(
+                "runner went offline", details={"runner_id": str(runner.runner_id)}
+            )
+        playing = True
+    finally:
+        if not playing:
+            await live.release(doc.id)
     logger.info("scheduled game=%s on runner=%s", doc.id, runner.runner_id)
 
 

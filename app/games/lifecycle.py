@@ -10,9 +10,9 @@ from machineplay import schemas
 from machineplay.schemas import GameStatus
 
 from app.documents import utcnow
+from app.games import live
 from app.games.models import Game, latest_score, score_at
-from app.runners import connections
-from app.streaming.streams import game_registry, live_stream
+from app.streaming.streams import live_stream
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +45,7 @@ async def transition(
 async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
     """Single terminal path, runner-reported or server-side, for a playing game.
     Only the first ending applies, and only it runs the hooks."""
-    connections.untrack_game(game_id)
-    game = game_registry.unregister(game_id)
+    game = await live.release(game_id)
     fields: dict[str, object] = {
         "result": event.result,
         "reason": event.reason,
@@ -69,7 +68,7 @@ async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
         return
     if game is not None:
         game.broadcast(event)
-    await live_stream.broadcast(game_id, event)
+    live_stream.broadcast(game_id, event)
     for hook in _game_finished_hooks:
         try:
             await hook(game_id, event)
@@ -82,13 +81,11 @@ async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
     a game that already ended keeps its result."""
     doc = await Game.get(game_id)
     # Before `finish_game` dispatches the next game, and with no await until it
-    # untracks this one, so the runner's answer can't end the game first.
-    conn = connections.find_by_game(game_id)
-    if conn is not None:
+    # releases this one, so the runner's answer can't end the game first.
+    if (conn := live.runner_of(game_id)) is not None:
         conn.outbox.send(schemas.StopGame(game_id=game_id))
     if doc is None or doc.status != GameStatus.PLAYING:
-        game_registry.unregister(game_id)
-        connections.untrack_game(game_id)
+        await live.release(game_id)
         return
     logger.info("aborting game=%s (%s)", game_id, reason)
     await finish_game(

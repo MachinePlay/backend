@@ -9,12 +9,11 @@ from app.books import service as books
 from app.documents import utcnow
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
-from app.games import service as games
+from app.games import live, service as games
 from app.games.models import Game, Score
 from app.main import app
 from app.runners import connections
 from app.runners.models import Runner
-from app.streaming import streams
 from app.tournaments.models import Tournament, TournamentFormat
 from app.users.models import User
 from tests import factories
@@ -132,8 +131,7 @@ async def test_start_game_schedules_and_persists() -> None:
         assert cmd.tc == "10+0.1"
     finally:
         if doc is not None:
-            streams.game_registry.unregister(doc.id)
-            conn.untrack_game(doc.id)
+            await live.release(doc.id)
         connections.mark_offline(conn)
 
 
@@ -158,8 +156,7 @@ async def test_create_game_pending_until_scheduled() -> None:
             assert scheduled is not None
             assert scheduled.status == ws_schemas.GameStatus.PLAYING
         finally:
-            streams.game_registry.unregister(doc.id)
-            conn.untrack_game(doc.id)
+            await live.release(doc.id)
             connections.mark_offline(conn)
     finally:
         await doc.delete()
@@ -321,8 +318,7 @@ async def test_start_game_deals_an_opening_and_sends_it_to_the_runner() -> None:
         assert cmd.opening == doc.opening_moves
     finally:
         if doc is not None:
-            streams.game_registry.unregister(doc.id)
-            conn.untrack_game(doc.id)
+            await live.release(doc.id)
         connections.mark_offline(conn)
 
 
@@ -348,8 +344,7 @@ async def test_start_game_without_a_book() -> None:
         assert doc.book is None and doc.opening_moves == []
     finally:
         if doc is not None:
-            streams.game_registry.unregister(doc.id)
-            conn.untrack_game(doc.id)
+            await live.release(doc.id)
         connections.mark_offline(conn)
 
 

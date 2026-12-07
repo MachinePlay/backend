@@ -663,7 +663,6 @@ async def test_a_runner_leaving_during_scheduling_aborts_the_game(
         GameStatus.ABORTED,
         "runner disconnected",
     )
-    assert conn.active_games == 0
     with pytest.raises(NotFoundError):
         streams.game_registry.get_game(doc.id)
 

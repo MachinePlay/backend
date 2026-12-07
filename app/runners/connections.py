@@ -137,17 +137,3 @@ async def notify_connected(runner_id: UUID) -> None:
 
 def is_current(conn: RunnerConnection) -> bool:
     return _online.get(conn.runner_id) is conn
-
-
-def find_by_game(game_id: UUID) -> RunnerConnection | None:
-    """The online runner currently playing `game_id`, if any."""
-    for conn in _online.values():
-        if conn.is_playing(game_id):
-            return conn
-    return None
-
-
-def untrack_game(game_id: UUID) -> None:
-    """Free `game_id`'s slot on whichever runner tracks it."""
-    for conn in _online.values():
-        conn.untrack_game(game_id)

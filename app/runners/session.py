@@ -56,7 +56,7 @@ async def runner_session(ws: WebSocket) -> None:
                     return
                 await persist_event(game_id, event)
                 game.broadcast(event)
-                await live_stream.broadcast(game_id, event)
+                live_stream.broadcast(game_id, event)
             case schemas.Telemetry() as telemetry:
                 runner.update_telemetry(telemetry)
                 connections.runner_stream.broadcast(connections.live_event(runner))

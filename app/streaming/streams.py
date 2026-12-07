@@ -47,9 +47,10 @@ class LiveGame(Broadcast[schemas.GameStreamEvent]):
     # A ring buffer: an engine can print per node.
     UCI_TAIL = 100
 
-    def __init__(self, game_id: UUID):
+    def __init__(self, game_id: UUID, runner_id: UUID):
         super().__init__(label=f"game={game_id}", maxsize=256)
         self.game_id = game_id
+        self.runner_id = runner_id
         self.uci_lines: deque[schemas.UciLine] = deque(maxlen=self.UCI_TAIL)
 
     def broadcast(self, event: schemas.GameStreamEvent) -> None:
@@ -59,8 +60,8 @@ class LiveGame(Broadcast[schemas.GameStreamEvent]):
 
 
 class LiveStream(Broadcast[tuple[UUID, schemas.GameStreamEvent]]):
-    """The home page's feed of up to LIMIT live games. When one ends, another
-    playing game is promoted with a snapshot FenEvent."""
+    """The home page's feed of up to LIMIT live games. When one is dropped,
+    another playing game is promoted with a snapshot FenEvent."""
 
     LIMIT = 8
 
@@ -68,30 +69,30 @@ class LiveStream(Broadcast[tuple[UUID, schemas.GameStreamEvent]]):
         super().__init__(label="live stream", maxsize=512)
         self.tracked: set[UUID] = set()
 
-    async def broadcast(self, game_id: UUID, event: schemas.GameStreamEvent) -> None:
+    def broadcast(self, game_id: UUID, event: schemas.GameStreamEvent) -> None:
         # The home page shows only boards and clocks.
         if isinstance(event, schemas.EngineInfoEvent | schemas.UciLogEvent):
             return
-        if game_id in self.tracked:
+        # Any game's end: a subscriber may know it from the initial /game fetch.
+        if game_id in self.tracked or isinstance(event, schemas.GameEndEvent):
             self._publish((game_id, event))
-            if isinstance(event, schemas.GameEndEvent):
-                self.tracked.discard(game_id)
-                await self._promote()
         elif (
             isinstance(event, schemas.GameStartEvent) and len(self.tracked) < self.LIMIT
         ):
             self.tracked.add(game_id)
             self._publish((game_id, event))
-        elif isinstance(event, schemas.GameEndEvent):
-            # A subscriber may know it from the initial /game fetch.
-            self._publish((game_id, event))
 
-    async def _promote(self) -> None:
+    async def drop(self, game_id: UUID) -> None:
+        if game_id not in self.tracked:
+            return
+        self.tracked.discard(game_id)
         for gid in list(game_registry.registry.keys()):
             if gid in self.tracked:
                 continue
             doc = await Game.get(gid)
-            if doc is None or doc.status != GameStatus.PLAYING:
+            if len(self.tracked) >= self.LIMIT:
+                return
+            if doc is None or doc.status != GameStatus.PLAYING or gid in self.tracked:
                 continue
             self.tracked.add(gid)
             self._publish((gid, doc.snapshot_event()))
@@ -102,8 +103,8 @@ class GameRegistry:
     def __init__(self) -> None:
         self.registry: dict[UUID, LiveGame] = {}
 
-    def register_game(self, game_id: UUID) -> LiveGame:
-        new_game = LiveGame(game_id)
+    def register_game(self, game_id: UUID, runner_id: UUID) -> LiveGame:
+        new_game = LiveGame(game_id, runner_id)
         self.registry[game_id] = new_game
         return new_game
 

@@ -10,7 +10,7 @@ from starlette.datastructures import URL
 
 from app.auth.tokens import mint_token
 from app.engines.models import Engine
-from app.games import lifecycle
+from app.games import lifecycle, live
 from app.games.models import Game
 from app.main import app
 from app.runners import connections, service as runners, session
@@ -311,7 +311,7 @@ async def test_runner_ws_ignores_events_for_foreign_games() -> None:
     token = await mint_token(owner)
     game = await _playing_game(owner)
     # The game is live, but scheduled on some *other* runner.
-    streams.game_registry.register_game(game.id)
+    streams.game_registry.register_game(game.id, uuid4())
 
     intro = ws_schemas.Introduction(
         runner_id=uuid4(), name="ivan-box", max_games=4, hardware=_HW
@@ -338,8 +338,7 @@ async def test_finish_game_persists_frees_slot_and_notifies_hooks() -> None:
     owner = await User(github_id=32, login="judy").insert()
     game = await _playing_game(owner)
     conn = connections.mark_online(uuid4(), max_games=2)
-    conn.track_game(game.id)
-    streams.game_registry.register_game(game.id)
+    live.go_live(game, conn)
 
     seen: list[tuple[object, str | None]] = []
 
@@ -365,6 +364,38 @@ async def test_finish_game_persists_frees_slot_and_notifies_hooks() -> None:
     assert refreshed.ended_at is not None
     assert conn.active_games == 0  # slot freed
     assert seen == [(game.id, "checkmate")]
+
+
+async def test_release_hands_the_home_feed_spot_to_another_live_game() -> None:
+    owner = await User(github_id=34, login="lev").insert()
+    shown = await _playing_game(owner)
+    waiting = await factories.game(
+        await Engine(name="f", owner=owner, owner_login=owner.login).insert(),
+        status=ws_schemas.GameStatus.PLAYING,
+    ).insert()
+    conn = connections.mark_online(uuid4(), max_games=2)
+    live.go_live(shown, conn)
+    live.go_live(waiting, conn)
+    feed = streams.live_stream
+    feed.tracked.clear()
+    feed.broadcast(
+        shown.id,
+        ws_schemas.GameStartEvent(white_name="e", black_name="e", game_id=shown.id),
+    )
+    events = feed.subscribe()
+    try:
+        await live.release(shown.id)
+
+        assert live.runner_of(shown.id) is None
+        assert conn.active_games == 1
+        assert feed.tracked == {waiting.id}
+        promoted_id, snapshot = events.get_nowait()
+        assert promoted_id == waiting.id
+        assert isinstance(snapshot, ws_schemas.FenEvent)
+    finally:
+        feed.unsubscribe(events)
+        await live.release(waiting.id)
+        connections.mark_offline(conn)
 
 
 async def test_only_the_first_ending_applies_and_runs_hooks() -> None:

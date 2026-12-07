@@ -17,7 +17,7 @@ do about it. Read this before touching `app/streaming/`,
 - [10. Open questions](#10-open-questions)
 
 Sections 1–8 describe the code at backend `0e2b930`, runner `5bedc21`
-(2026-12-06). Section 9 is not built. Evidence is marked: **[ran]** reproduced on
+(2026-12-06), apart from bugs marked **fixed**. Section 9 is not built. Evidence is marked: **[ran]** reproduced on
 a local stack, **[prod]** seen in the production journal, **[read]** from reading
 the code only, as is anything unmarked.
 
@@ -164,7 +164,7 @@ frames, discriminated on `cmd`, and on `type` inside a game event.
 
 | Stream event | Persisted | On the live (home) stream |
 | --- | --- | --- |
-| `game_start` | status | yes |
+| `game_start` | no | yes |
 | `fen` (full snapshot) | replaces moves, evals, score, clocks | yes |
 | `move` | appended; updates score, clocks | yes |
 | `engine_info` | no, throttled to ~6/s | no |
@@ -256,7 +256,7 @@ Change these on purpose, not by accident.
 | D6 | fastchess keeps the clocks, on the runner | network latency can't affect a result | – |
 | D7 | Tournaments are pinned to one runner | equal hardware for every game | – |
 | D8 | Mongo `PENDING` games are the queue | survives everything; nothing to reconcile | – |
-| D9 | `finish_game` is the only way a playing game ends; `abort_pending` ends one that never started | one place for slots, persistence, hooks | – |
+| D9 | `finish_game` is the only way a playing game ends; `abort_pending` ends one that never started. Every status change is a `lifecycle.transition`, conditional on the status it leaves (P4) | one place for slots, persistence, hooks; two racing changes can't both apply | – |
 
 **Proposed**, needed by section 9:
 
@@ -349,9 +349,9 @@ sequenceDiagram
 | Illegal move | Loses; the runner leaves it off the board | fine |
 | Output flood | Throttled and capped on the runner | fine |
 | Cancel a game | Aborted at once; the runner's late events are ignored, but its slot is reused too early **[read]** | bug 15 |
-| Cancel a tournament during a dispatch | A cancelled game can still be started **[read]** | bug 16 |
-| Cancel exactly as it ends | Both endings are applied: the game is `aborted` **and rated** **[ran, forced]** | bug 4 |
-| Runner drops during scheduling | Game can stick in `PLAYING` **[read]** | bug 9 |
+| Cancel a tournament during a dispatch | The game is stopped right after its `StartGame` | fixed (bug 16) |
+| Cancel exactly as it ends | The first ending applies; the second is dropped with its hooks | fixed (bug 4) |
+| Runner drops during scheduling | Aborted; a tournament game is requeued on reconnect | fixed (bug 9) |
 | Backend dies between inserting and scheduling a single game | `PENDING` forever **[ran]** | bug 9 |
 
 ## 7. Known bugs
@@ -361,19 +361,19 @@ sequenceDiagram
 | 1 | Any disconnect or restart throws away every in-flight game and unsent result | phase 1 |
 | 2 | **One unknown message ends the session (backend) or the process (runner).** The protocol can't be extended while this is deployed, and every runner on PyPI has it. | phase 0 |
 | 3 | **A runner up to 0.2.0 ignores `StartGame.opening`**, plays from the initial position, and the backend records the dealt opening anyway: wrong games that could be rated. Nothing refuses one yet. Prod has only the official runner and `frostmourne` (ours, offline since 2026-08) **[prod]** | phase 0: P9 |
-| 4 | `finish_game` isn't conditional: two endings both apply, and a cancelled game can keep a rating change | phase 0 (P4) |
+| 4 | `finish_game` isn't conditional: two endings both apply, and a cancelled game can keep a rating change | **fixed** (P4) |
 | 5 | `/stream/game` for a game that isn't on the bus yields `GameEndEvent(result, pgn)`: status defaults to `ended`, no reason, and the final moves never arrive. Also hit when a game ends between the page's fetch and opening the stream | phase 0 |
 | 6 | EventSource never recovers from a 502 | phase 0: socket activation + a reconnect wrapper |
 | 7 | A full subscriber queue drops moves (`Broadcast._publish`); the client doesn't notice the gap | phase 0: close the stream instead |
 | 8 | A retry reuses the id: a viewer who joins before the new `fen` keeps the old board and skips the new moves **[ran]**, `pgn`/`moves` aren't reset, container names collide | phase 1 (P3) |
-| 9 | Games stuck in `PLAYING`/`PENDING`: drop during `schedule_game` (its `is_current` check runs before the awaited update, so cleanup sees `PENDING` and skips the game, then the update sets `PLAYING`), Mongo failure in cleanup, crash before scheduling | phase 0 partly; the phase 1 reaper for all |
+| 9 | Games stuck in `PLAYING`/`PENDING`: Mongo failure in cleanup, crash before scheduling. (A drop during `schedule_game` is **fixed**: it re-checks `is_current` after its update) | the phase 1 reaper |
 | 10 | A killed runner leaves orphans, and nothing sweeps on start | phase 1 sweep |
 | 11 | Retries are unlimited | phase 1: cap, count on the retry link |
 | 12 | The list streams (Home, tournament, runners) don't catch up after a reconnect; Home's game list has nothing else refreshing it, and the runners page misses a runner going offline (the snapshot lists only online ones) | phase 0 |
 | 13 | The backend resends its UCI buffer on reconnect and `useGame` appends it to what is already shown | phase 0 |
 | 14 | A pending game's page never goes live: `useGame` streams only a `playing` game and fetches once | phase 0 |
 | 15 | Aborting a game frees its slot in the backend at once, but on the runner only when its containers are gone. The `StartGame` sent in between is refused, and `runner at capacity` isn't retried, so a tournament loses that pairing (and dispatches another into the same gap) **[read]** | phase 0: hold the slot until the runner's `game_end` |
-| 16 | A dispatch that read a game as `PENDING` before it was aborted still sends `StartGame`. The game keeps a slot, plays to the end, and `finish_game` turns it from `aborted` to `ended` **[ran, forced]** | phase 0 (P4) |
+| 16 | A dispatch that read a game as `PENDING` before it was aborted still sends `StartGame`. The game keeps a slot, plays to the end, and `finish_game` turns it from `aborted` to `ended` **[ran, forced]** | **fixed** (P4) |
 
 ## 8. Deploying today
 
@@ -430,10 +430,10 @@ Do this first: it is what lets the protocol change later.
 - [ ] Contract tests: check in JSON of every message each released protocol version
       sends and receives; tests assert today's schemas still parse it. This is what
       stops a well-meant refactor from breaking volunteers.
-- [ ] `finish_game` updates `where status == PLAYING` and skips hooks if nothing
-      matched (P4). `schedule_game` re-checks `is_current` after its update and aborts
-      the game if the runner is gone; if the game was aborted meanwhile, it frees the
-      slot and sends `StopGame`.
+- [x] `finish_game` updates `where status in (PENDING, PLAYING)` and skips hooks if
+      nothing matched (P4). `schedule_game` re-checks `is_current` after its update and
+      aborts the game if the runner is gone; if the game was aborted meanwhile, it frees
+      the slot and sends `StopGame`.
 - [ ] A stopped game keeps its slot until the runner reports its end or disconnects.
       Needs the conditional `finish_game`, which makes that late end harmless.
 - [ ] Run the end-of-game hooks off the receiver, after the conditional `finish_game`: a

@@ -188,37 +188,19 @@ async def test_live_only_events_are_not_persisted() -> None:
     assert refreshed.uci_tail == []
 
 
-async def test_game_end_event_sets_status_and_pgn() -> None:
+async def test_game_start_does_not_revive_an_aborted_game() -> None:
     g = await _make_game()
-
-    await persist_event(
-        g.id,
-        schemas.GameEndEvent(result="1-0", pgn="1. e4 e5 1-0"),
+    await Game.find_one(Game.id == g.id).update(
+        {"$set": {"status": GameStatus.ABORTED}}
     )
 
-    refreshed = await Game.get(g.id)
-    assert refreshed is not None
-    assert refreshed.status == GameStatus.ENDED
-    assert refreshed.result == "1-0"
-    assert refreshed.pgn == "1. e4 e5 1-0"
-    assert refreshed.ended_at is not None
-
-
-async def test_aborted_game_end_event_sets_status_and_reason() -> None:
-    g = await _make_game()
-
     await persist_event(
-        g.id,
-        schemas.GameEndEvent(
-            result="*", status=GameStatus.ABORTED, reason="wallclock timeout"
-        ),
+        g.id, schemas.GameStartEvent(game_id=g.id, white_name="e", black_name="e")
     )
 
     refreshed = await Game.get(g.id)
     assert refreshed is not None
     assert refreshed.status == GameStatus.ABORTED
-    assert refreshed.result == "*"
-    assert refreshed.reason == "wallclock timeout"
 
 
 async def test_unknown_game_id_is_a_noop(caplog: pytest.LogCaptureFixture) -> None:

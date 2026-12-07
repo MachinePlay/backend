@@ -361,8 +361,39 @@ async def test_finish_game_persists_frees_slot_and_notifies_hooks() -> None:
     assert refreshed.status == ws_schemas.GameStatus.ENDED
     assert refreshed.result == "0-1"
     assert refreshed.reason == "checkmate"
+    assert refreshed.pgn == "1. e4 0-1"
+    assert refreshed.ended_at is not None
     assert conn.active_games == 0  # slot freed
     assert seen == [(game.id, "checkmate")]
+
+
+async def test_only_the_first_ending_applies_and_runs_hooks() -> None:
+    owner = await User(github_id=33, login="kim").insert()
+    game = await _playing_game(owner)
+    seen: list[str | None] = []
+
+    async def hook(game_id: object, event: ws_schemas.GameEndEvent) -> None:
+        seen.append(event.reason)
+
+    lifecycle.on_game_finished(hook)
+    try:
+        await lifecycle.finish_game(
+            game.id, ws_schemas.GameEndEvent(result="1-0", reason="checkmate")
+        )
+        await lifecycle.finish_game(
+            game.id,
+            ws_schemas.GameEndEvent(
+                result="*", status=ws_schemas.GameStatus.ABORTED, reason="cancelled"
+            ),
+        )
+    finally:
+        lifecycle._game_finished_hooks.remove(hook)
+
+    refreshed = await Game.get(game.id)
+    assert refreshed is not None
+    assert refreshed.status == ws_schemas.GameStatus.ENDED
+    assert (refreshed.result, refreshed.reason) == ("1-0", "checkmate")
+    assert seen == ["checkmate"]
 
 
 async def test_runner_detail_lists_playing_and_finished_games() -> None:

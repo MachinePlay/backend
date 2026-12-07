@@ -11,7 +11,6 @@ import logging
 from uuid import UUID
 
 from beanie.operators import In, Or
-from machineplay.schemas import GameStatus
 
 from app.auth.models import ApiToken
 from app.documents import ref_field
@@ -91,11 +90,7 @@ async def _abort_active_games(engine_ids: list[UUID], runner_ids: list[UUID]) ->
         game_queries.involving(engine_ids),
         In(ref_field(Game.runner), runner_ids),
     )
-    # Pending first, or ending a playing game could dispatch one of them.
-    await lifecycle.abort_pending(affected, reason=REASON)
-    playing = await Game.find(affected, Game.status == GameStatus.PLAYING).to_list()
-    for doc in playing:
-        await lifecycle.abort_game(doc.id, reason=REASON)
+    await lifecycle.abort_games(affected, reason=REASON)
 
 
 def _drop_runner_connection(runner_id: UUID) -> None:

@@ -30,19 +30,14 @@ _dispatch_lock = asyncio.Lock()
 async def _requeue(*games_filter: Mapping[str, Any] | bool) -> None:
     """Conditional on the abort, so a late call can't reset a game that a
     reconnect already dispatched again."""
-    await Game.find(
+    await lifecycle.transition(
         *games_filter,
-        Game.status == GameStatus.ABORTED,
         In(Game.reason, RETRYABLE_REASONS),
-    ).update(
-        {
-            "$set": {
-                "status": GameStatus.PENDING,
-                "result": None,
-                "reason": None,
-                "ended_at": None,
-            }
-        }
+        from_=GameStatus.ABORTED,
+        to=GameStatus.PENDING,
+        result=None,
+        reason=None,
+        ended_at=None,
     )
 
 

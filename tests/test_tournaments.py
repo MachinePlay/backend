@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any
 from uuid import uuid4
 
 import chess
@@ -12,9 +13,14 @@ from app.books.models import Book
 from app.documents import ref_field, ref_id, utcnow
 from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
-from app.exceptions import ForbiddenError, InvalidError
+from app.exceptions import (
+    ForbiddenError,
+    InvalidError,
+    NotFoundError,
+    RunnerUnavailableError,
+)
 from app.fields import TimeControl
-from app.games import lifecycle
+from app.games import lifecycle, service as games
 from app.games.models import Game
 from app.runners import connections
 from app.runners.models import Runner
@@ -606,6 +612,60 @@ async def test_abort_pending_leaves_a_dispatched_game_alone() -> None:
         assert aborted.ended_at is not None
     finally:
         _cleanup(conn)
+
+
+async def _pending_game(user: User) -> tuple[Game, EngineVersion, EngineVersion]:
+    a, b = await _engine(user, "a"), await _engine(user, "b")
+    wv = await engines.resolve_version(a, None)
+    bv = await engines.resolve_version(b, None)
+    doc = games.build_game(a, b, wv, bv, TimeControl("10+0.1"), user)
+    return await doc.insert(), wv, bv
+
+
+async def test_a_game_aborted_while_dispatched_is_stopped_not_played() -> None:
+    user = await User(github_id=8, login="hana").insert()
+    doc, wv, bv = await _pending_game(user)
+    conn = await _online_runner(user, max_games=1)
+    try:
+        # A dispatch read it as PENDING; the abort lands before its transition.
+        await lifecycle.abort_pending(Game.id == doc.id, reason="tournament cancelled")
+        await games.schedule_game(doc, conn, wv, bv)
+
+        assert isinstance(conn.outbox.get_nowait(), StartGame)
+        assert isinstance(conn.outbox.get_nowait(), StopGame)
+        assert conn.active_games == 0
+        refreshed = await Game.get(doc.id)
+        assert refreshed is not None
+        assert refreshed.status == GameStatus.ABORTED
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_runner_leaving_during_scheduling_aborts_the_game(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = await User(github_id=9, login="ines").insert()
+    doc, wv, bv = await _pending_game(user)
+    conn = await _online_runner(user, max_games=1)
+    transition = lifecycle.transition
+
+    async def runner_leaves(*args: Any, **kwargs: Any) -> int:
+        connections.mark_offline(conn)
+        return await transition(*args, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "transition", runner_leaves)
+    with pytest.raises(RunnerUnavailableError):
+        await games.schedule_game(doc, conn, wv, bv)
+
+    refreshed = await Game.get(doc.id)
+    assert refreshed is not None
+    assert (refreshed.status, refreshed.reason) == (
+        GameStatus.ABORTED,
+        "runner disconnected",
+    )
+    assert conn.active_games == 0
+    with pytest.raises(NotFoundError):
+        streams.game_registry.get_game(doc.id)
 
 
 async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:

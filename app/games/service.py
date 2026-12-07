@@ -6,9 +6,10 @@ import random
 from uuid import UUID
 
 from machineplay import schemas
+from machineplay.schemas import GameStatus
 
 from app.books import service as books
-from app.documents import ref_id
+from app.documents import ref_id, utcnow
 from app.engines.models import Engine, EngineVersion
 from app.engines.service import resolve_version
 from app.exceptions import (
@@ -124,6 +125,10 @@ async def schedule_game(
     No await between the capacity check and `track_game`, so concurrent
     schedulers can't oversubscribe a runner.
     """
+    if not connections.is_current(runner):
+        raise RunnerUnavailableError(
+            "runner went offline", details={"runner_id": str(runner.runner_id)}
+        )
     if runner.is_full():
         raise RunnerUnavailableError(
             "runner is at capacity",
@@ -133,26 +138,36 @@ async def schedule_game(
                 "max_games": runner.max_games,
             },
         )
-    command = _start_command(doc, white_version, black_version)
     runner.track_game(doc.id)
     streams.game_registry.register_game(doc.id)
-    runner.outbox.send(command)
-
-    # A runner the caller looked up before an await may be gone, its cleanup
-    # missing this game; roll the slot back and let the caller handle the doc.
-    if not connections.is_current(runner):
+    # Before the transition, so an abort's StopGame can only come after it.
+    runner.outbox.send(_start_command(doc, white_version, black_version))
+    started = await lifecycle.transition(
+        Game.id == doc.id, from_=GameStatus.PENDING, to=GameStatus.PLAYING
+    )
+    if not started:
+        logger.info("game=%s ended while being scheduled, stopping it", doc.id)
+        runner.outbox.send(schemas.StopGame(game_id=doc.id))
         runner.untrack_game(doc.id)
         streams.game_registry.unregister(doc.id)
+        return
+    doc.status = GameStatus.PLAYING
+    if not connections.is_current(runner):
+        # Its cleanup ran during the transition and saw a PENDING game. No
+        # hooks: the caller may hold the dispatch lock, and a reconnect requeues.
+        runner.untrack_game(doc.id)
+        streams.game_registry.unregister(doc.id)
+        await lifecycle.transition(
+            Game.id == doc.id,
+            from_=GameStatus.PLAYING,
+            to=GameStatus.ABORTED,
+            result="*",
+            reason="runner disconnected",
+            ended_at=utcnow(),
+        )
         raise RunnerUnavailableError(
             "runner went offline", details={"runner_id": str(runner.runner_id)}
         )
-
-    # Guarded on PENDING so an end that raced ahead (an instant pull failure)
-    # isn't clobbered back to PLAYING.
-    await Game.find_one(
-        Game.id == doc.id, Game.status == schemas.GameStatus.PENDING
-    ).update({"$set": {"status": schemas.GameStatus.PLAYING}})
-    doc.status = schemas.GameStatus.PLAYING
     logger.info("scheduled game=%s on runner=%s", doc.id, runner.runner_id)
 
 
@@ -207,7 +222,7 @@ async def cancel_game(user: User, game_id: UUID) -> None:
         raise ForbiddenError(
             "only the game's creator, its runner's owner or an admin can cancel it"
         )
-    if doc.status != schemas.GameStatus.PLAYING:
+    if doc.status != GameStatus.PLAYING:
         raise ConflictError("game is not playing")
     logger.info("cancel_game game=%s by user=%s", game_id, user.login)
     await lifecycle.abort_game(game_id, reason="cancelled")

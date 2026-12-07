@@ -9,8 +9,6 @@ import logging
 import random
 from uuid import UUID
 
-from machineplay.schemas import GameStatus
-
 from app.books import service as books
 from app.documents import ref_field, ref_id, utcnow
 from app.engines import service as engines
@@ -145,10 +143,4 @@ async def abort_tournament(tour: Tournament, reason: str) -> None:
     tour.ended_at = utcnow()
     await tour.save()
 
-    # Pending first: one dispatched meanwhile is then found playing.
-    await lifecycle.abort_pending(ref_field(Game.tournament) == tour.id, reason=reason)
-    playing = await Game.find(
-        ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
-    ).to_list()
-    for doc in playing:
-        await lifecycle.abort_game(doc.id, reason=reason)
+    await lifecycle.abort_games(ref_field(Game.tournament) == tour.id, reason=reason)

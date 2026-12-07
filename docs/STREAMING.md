@@ -378,7 +378,7 @@ sequenceDiagram
 | 12 | The list streams (Home, tournament, runners) don't catch up after a reconnect; Home's game list has nothing else refreshing it, and the runners page misses a runner going offline (the snapshot lists only online ones) | phase 0 |
 | 13 | The backend resends its UCI buffer on reconnect and `useGame` appends it to what is already shown | phase 0 |
 | 14 | A pending game's page never goes live: `useGame` streams only a `playing` game and fetches once | **fixed**: it refetches a pending game |
-| 15 | Aborting a game frees its slot in the backend at once, but on the runner only when its containers are gone. The `StartGame` sent in between is refused, and `runner at capacity` isn't retried, so a tournament loses that pairing (and dispatches another into the same gap) **[read]** | phase 0: hold the slot until the runner's `game_end` |
+| 15 | Aborting a game frees its slot in the backend at once, but on the runner only when its containers are gone. The `StartGame` sent in between is refused, and `runner at capacity` isn't retried, so a tournament loses that pairing, and each refusal frees the slot for the next pending game, tournament or single, which is refused too until the runner has cleaned up **[ran]** | phase 0: hold the slot until the runner's `game_end` |
 | 16 | A dispatch that read a game as `PENDING` before it was aborted still sends `StartGame`. The game keeps a slot, plays to the end, and `finish_game` turns it from `aborted` to `ended` **[ran, forced]** | **fixed** (P4) |
 
 ## 8. Deploying today

@@ -15,13 +15,10 @@ from app.games.models import Game
 from app.main import app
 from app.ratings import glicko2, service as ratings
 from app.ratings.models import Rating, RatingCategory
-from app.runners import connections
+from app.runners import connections, dispatch
 from app.runners.models import Runner
 from app.streaming import streams
-from app.tournaments import (
-    dispatch,
-    queries as tournament_queries,
-)
+from app.tournaments import queries as tournament_queries
 from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
 from app.users.models import User

@@ -128,8 +128,8 @@ async def abort_games(
 
 
 async def abort_orphan_games() -> None:
-    """Abort games left PLAYING by a backend restart. PENDING ones are left for
-    their tournament to dispatch."""
+    """Abort games left PLAYING by a backend restart. PENDING ones wait for
+    their runner's dispatch worker."""
     count = await transition(
         from_=GameStatus.PLAYING,
         to=GameStatus.ABORTED,

@@ -1,8 +1,8 @@
 """Account deletion, as an ordered script rather than a cascade, because some of
 what an account owns is live: tokens, running tournaments, playing games.
 
-Order: revoke access; stop tournaments, then games (a running tournament answers
-a finished game by dispatching the next one); delete human games, engines,
+Order: revoke access; stop tournaments, then games (a runner answers a finished
+game by dispatching the next one); delete human games, engines,
 images and runners; scrub the handle from history; delete the user. Finished
 engine games survive because they carry denormalized names and versions.
 """
@@ -50,7 +50,7 @@ async def delete_account(user: User) -> None:
     runner_ids = [r.id for r in owned_runners]
 
     await _abort_running_tournaments(user.id, runner_ids)
-    await _abort_active_games(engine_ids, runner_ids)
+    await _abort_active_games(user.id, engine_ids, runner_ids)
 
     await play.delete_owned(user)
     await engines.delete_owned_engines(user)
@@ -84,9 +84,13 @@ async def _abort_running_tournaments(user_id: UUID, runner_ids: list[UUID]) -> N
         await tournaments.abort_tournament(tour, REASON)
 
 
-async def _abort_active_games(engine_ids: list[UUID], runner_ids: list[UUID]) -> None:
-    """Pending or playing games of the account's engines or on its runners."""
+async def _abort_active_games(
+    user_id: UUID, engine_ids: list[UUID], runner_ids: list[UUID]
+) -> None:
+    """Pending or playing games the account started, of its engines or on its
+    runners."""
     affected = Or(
+        ref_field(Game.creator) == user_id,
         game_queries.involving(engine_ids),
         In(ref_field(Game.runner), runner_ids),
     )

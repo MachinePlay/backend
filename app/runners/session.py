@@ -10,9 +10,8 @@ from app import ws as app_ws
 from app.exceptions import NotFoundError
 from app.games.lifecycle import abort_game, finish_game, persist_event
 from app.games.models import AbortReason
-from app.runners import connections, service as runners
+from app.runners import connections, dispatch, service as runners
 from app.streaming.streams import game_registry, live_stream
-from app.tournaments import dispatch
 
 logger = logging.getLogger(__name__)
 

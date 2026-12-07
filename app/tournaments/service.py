@@ -1,7 +1,7 @@
 """Tournaments: pairing schedules played as ordinary single games on one runner.
 
 All pairings are inserted as PENDING games up front, and the runner's dispatch
-worker (`dispatch.py`) plays them as slots free up.
+worker (`runners/dispatch.py`) plays them as slots free up.
 """
 
 import logging

@@ -1,19 +1,21 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from machineplay import schemas as ws_schemas
 from machineplay.schemas import SearchInfo
 
+from app import signals
 from app.auth.tokens import mint_token
 from app.books import service as books
 from app.documents import utcnow
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
-from app.games import live, service as games
+from app.games import service as games
 from app.games.models import Game, Score
 from app.main import app
-from app.runners import connections
+from app.runners import connections, dispatch
 from app.runners.models import Runner
+from app.streaming import streams
 from app.tournaments.models import Tournament, TournamentFormat
 from app.users.models import User
 from tests import factories
@@ -89,50 +91,71 @@ async def _online_runner(user: User, max_games: int) -> connections.RunnerConnec
         name="box",
         max_games=max_games,
     ).insert()
-    return connections.mark_online(doc.id, max_games=max_games)
+    conn = connections.mark_online(doc.id, max_games=max_games)
+    dispatch.start_worker(conn)
+    return conn
+
+
+def _cleanup(conn: connections.RunnerConnection) -> None:
+    for game_id in conn.game_ids():
+        streams.game_registry.unregister(game_id)
+    connections.mark_offline(conn)
 
 
 def _client() -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-async def test_start_game_schedules_and_persists() -> None:
+async def _start(
+    client: AsyncClient,
+    headers: dict[str, str],
+    engine: Engine,
+    runner_id: UUID,
+    **extra: object,
+) -> Response:
+    """POST /game, then let the runner's worker dispatch it."""
+    resp = await client.post(
+        "/game",
+        headers=headers,
+        json={
+            "white_engine_id": str(engine.id),
+            "black_engine_id": str(engine.id),
+            "runner_id": str(runner_id),
+            **extra,
+        },
+    )
+    await signals.drain()
+    return resp
+
+
+async def _status(game_id: object) -> ws_schemas.GameStatus:
+    doc = await Game.get(game_id)
+    assert doc is not None
+    return doc.status
+
+
+async def test_start_game_queues_and_the_runner_starts_it() -> None:
     headers, user, engine, version = await _setup()
     conn = await _online_runner(user, max_games=2)
-    doc = None
     try:
         async with _client() as client:
-            resp = await client.post(
-                "/game",
-                headers=headers,
-                json={
-                    "white_engine_id": str(engine.id),
-                    "black_engine_id": str(engine.id),
-                    "runner_id": str(conn.runner_id),
-                    "tc": "10+0.1",
-                },
-            )
+            resp = await _start(client, headers, engine, conn.runner_id, tc="10+0.1")
         assert resp.status_code == 200
-        game_id = resp.json()["id"]
 
-        doc = await Game.get(game_id)
+        doc = await Game.get(resp.json()["id"])
         assert doc is not None
         assert doc.tc == "10+0.1"
         assert doc.runner_id == conn.runner_id
         assert doc.white_version_id == version.id
         assert doc.black_version_id == version.id
-        # Scheduling flipped the game from PENDING to PLAYING.
         assert doc.status == ws_schemas.GameStatus.PLAYING
 
-        # The slot is reserved and the start command is queued with the tc.
         assert conn.active_games == 1
         cmd = conn.outbox.get_nowait()
         assert isinstance(cmd, ws_schemas.StartGame)
         assert cmd.tc == "10+0.1"
     finally:
-        if doc is not None:
-            await live.release(doc.id)
-        connections.mark_offline(conn)
+        _cleanup(conn)
 
 
 async def test_a_game_is_pending_until_scheduled() -> None:
@@ -140,46 +163,74 @@ async def test_a_game_is_pending_until_scheduled() -> None:
     doc = await games.build_game(
         engine, engine, version, version, tc=TimeControl("10+0.1"), creator=user
     ).insert()
+    assert doc.status == ws_schemas.GameStatus.PENDING
+    assert await _status(doc.id) == ws_schemas.GameStatus.PENDING
+
+    conn = connections.mark_online(uuid4(), max_games=1)
     try:
-        assert doc.status == ws_schemas.GameStatus.PENDING
-        fetched = await Game.get(doc.id)
-        assert fetched is not None
-        assert fetched.status == ws_schemas.GameStatus.PENDING
-
-        conn = await _online_runner(user, max_games=1)
-        try:
-            await games.schedule_game(doc, conn, version, version)
-            # The slot is reserved and the doc is flipped to PLAYING.
-            assert conn.active_games == 1
-            scheduled = await Game.get(doc.id)
-            assert scheduled is not None
-            assert scheduled.status == ws_schemas.GameStatus.PLAYING
-        finally:
-            await live.release(doc.id)
-            connections.mark_offline(conn)
+        await dispatch.schedule_game(doc, conn, version, version)
+        assert conn.active_games == 1
+        assert await _status(doc.id) == ws_schemas.GameStatus.PLAYING
     finally:
-        await doc.delete()
+        _cleanup(conn)
 
 
-async def test_start_game_full_runner_rejected_without_orphan_doc() -> None:
+async def test_a_game_on_a_full_runner_waits_for_a_slot() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=1)
+    try:
+        async with _client() as client:
+            first = (await _start(client, headers, engine, conn.runner_id)).json()
+            resp = await _start(client, headers, engine, conn.runner_id)
+        assert resp.status_code == 200
+        waiting = resp.json()["id"]
+        assert await _status(waiting) == ws_schemas.GameStatus.PENDING
+
+        await factories.finish_game(
+            UUID(first["id"]),
+            ws_schemas.GameEndEvent(result="1-0", status=ws_schemas.GameStatus.ENDED),
+        )
+        assert await _status(waiting) == ws_schemas.GameStatus.PLAYING
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_game_queued_before_its_runner_connected_starts_on_connect() -> None:
+    """Also what a backend restart between insert and dispatch leaves."""
+    _, user, engine, version = await _setup()
+    runner_id = uuid4()
+    doc = await games.build_game(
+        engine,
+        engine,
+        version,
+        version,
+        tc=TimeControl("10+0.1"),
+        creator=user,
+        runner_id=runner_id,
+    ).insert()
+
+    conn = connections.mark_online(runner_id, max_games=1)
+    dispatch.start_worker(conn)
+    try:
+        await signals.drain()
+        assert await _status(doc.id) == ws_schemas.GameStatus.PLAYING
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_user_can_queue_only_a_few_games() -> None:
     headers, user, engine, _ = await _setup()
     conn = await _online_runner(user, max_games=0)
     try:
         async with _client() as client:
-            resp = await client.post(
-                "/game",
-                headers=headers,
-                json={
-                    "white_engine_id": str(engine.id),
-                    "black_engine_id": str(engine.id),
-                    "runner_id": str(conn.runner_id),
-                },
-            )
-        assert resp.status_code == 503
-        # The rejected game must not linger as a forever-'playing' doc.
-        assert await Game.find_all().count() == 0
+            for _ in range(games.MAX_QUEUED):
+                resp = await _start(client, headers, engine, conn.runner_id)
+                assert resp.status_code == 200
+            resp = await _start(client, headers, engine, conn.runner_id)
+        assert resp.status_code == 409
+        assert await Game.find_all().count() == games.MAX_QUEUED
     finally:
-        connections.mark_offline(conn)
+        _cleanup(conn)
 
 
 async def test_start_game_rejects_bad_tc() -> None:
@@ -187,20 +238,11 @@ async def test_start_game_rejects_bad_tc() -> None:
     conn = await _online_runner(user, max_games=2)
     try:
         async with _client() as client:
-            resp = await client.post(
-                "/game",
-                headers=headers,
-                json={
-                    "white_engine_id": str(engine.id),
-                    "black_engine_id": str(engine.id),
-                    "runner_id": str(conn.runner_id),
-                    "tc": "banana",
-                },
-            )
+            resp = await _start(client, headers, engine, conn.runner_id, tc="banana")
         assert resp.status_code == 422
         assert await Game.find_all().count() == 0
     finally:
-        connections.mark_offline(conn)
+        _cleanup(conn)
 
 
 async def test_cancel_game_aborts_and_tells_runner() -> None:
@@ -208,15 +250,7 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
     conn = await _online_runner(user, max_games=2)
     try:
         async with _client() as client:
-            resp = await client.post(
-                "/game",
-                headers=headers,
-                json={
-                    "white_engine_id": str(engine.id),
-                    "black_engine_id": str(engine.id),
-                    "runner_id": str(conn.runner_id),
-                },
-            )
+            resp = await _start(client, headers, engine, conn.runner_id)
             assert resp.status_code == 200
             game_id = resp.json()["id"]
             conn.outbox.get_nowait()  # drop the StartGame
@@ -234,11 +268,29 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
             assert isinstance(stop, ws_schemas.StopGame)
             assert str(stop.game_id) == game_id
 
-            # Cancelling a game that isn't playing is a conflict.
+            # Cancelling a game that already ended is a conflict.
             resp = await client.post(f"/game/{game_id}/cancel", headers=headers)
             assert resp.status_code == 409
     finally:
-        connections.mark_offline(conn)
+        _cleanup(conn)
+
+
+async def test_cancel_a_waiting_game() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=0)
+    try:
+        async with _client() as client:
+            game_id = (await _start(client, headers, engine, conn.runner_id)).json()[
+                "id"
+            ]
+            resp = await client.post(f"/game/{game_id}/cancel", headers=headers)
+        assert resp.status_code == 204
+        doc = await Game.get(game_id)
+        assert doc is not None
+        assert (doc.status, doc.reason) == (ws_schemas.GameStatus.ABORTED, "cancelled")
+        assert conn.outbox.empty()
+    finally:
+        _cleanup(conn)
 
 
 async def test_cancel_game_is_creator_runner_owner_or_admin_only() -> None:
@@ -249,16 +301,9 @@ async def test_cancel_game_is_creator_runner_owner_or_admin_only() -> None:
     conn = await _online_runner(host, max_games=2)
     try:
         async with _client() as client:
-            resp = await client.post(
-                "/game",
-                headers=headers,
-                json={
-                    "white_engine_id": str(engine.id),
-                    "black_engine_id": str(engine.id),
-                    "runner_id": str(conn.runner_id),
-                },
-            )
-            game_id = resp.json()["id"]
+            game_id = (await _start(client, headers, engine, conn.runner_id)).json()[
+                "id"
+            ]
             doc = await Game.get(game_id)
             assert doc is not None and doc.creator_id == user.id
 
@@ -267,15 +312,7 @@ async def test_cancel_game_is_creator_runner_owner_or_admin_only() -> None:
             assert resp.status_code == 403
 
             for canceller in (admin, host):
-                resp = await client.post(
-                    "/game",
-                    headers=headers,
-                    json={
-                        "white_engine_id": str(engine.id),
-                        "black_engine_id": str(engine.id),
-                        "runner_id": str(conn.runner_id),
-                    },
-                )
+                resp = await _start(client, headers, engine, conn.runner_id)
                 game_id = resp.json()["id"]
                 token = await mint_token(canceller)
                 resp = await client.post(
@@ -284,7 +321,7 @@ async def test_cancel_game_is_creator_runner_owner_or_admin_only() -> None:
                 )
                 assert resp.status_code == 204
     finally:
-        connections.mark_offline(conn)
+        _cleanup(conn)
 
 
 async def test_start_game_deals_an_opening_and_sends_it_to_the_runner() -> None:
@@ -292,18 +329,9 @@ async def test_start_game_deals_an_opening_and_sends_it_to_the_runner() -> None:
     initial position play the same game every time."""
     headers, user, engine, _ = await _setup()
     conn = await _online_runner(user, max_games=1)
-    doc = None
     try:
         async with _client() as client:
-            resp = await client.post(
-                "/game",
-                headers=headers,
-                json={
-                    "white_engine_id": str(engine.id),
-                    "black_engine_id": str(engine.id),
-                    "runner_id": str(conn.runner_id),
-                },
-            )
+            resp = await _start(client, headers, engine, conn.runner_id)
         assert resp.status_code == 200
         doc = await Game.get(resp.json()["id"])
         assert doc is not None
@@ -316,35 +344,23 @@ async def test_start_game_deals_an_opening_and_sends_it_to_the_runner() -> None:
         assert isinstance(cmd, ws_schemas.StartGame)
         assert cmd.opening == doc.opening_moves
     finally:
-        if doc is not None:
-            await live.release(doc.id)
-        connections.mark_offline(conn)
+        _cleanup(conn)
 
 
 async def test_start_game_without_a_book() -> None:
     headers, user, engine, _ = await _setup()
     conn = await _online_runner(user, max_games=1)
-    doc = None
     try:
         async with _client() as client:
-            resp = await client.post(
-                "/game",
-                headers=headers,
-                json={
-                    "white_engine_id": str(engine.id),
-                    "black_engine_id": str(engine.id),
-                    "runner_id": str(conn.runner_id),
-                    "book": books.NO_BOOK,
-                },
+            resp = await _start(
+                client, headers, engine, conn.runner_id, book=books.NO_BOOK
             )
         assert resp.status_code == 200
         doc = await Game.get(resp.json()["id"])
         assert doc is not None
         assert doc.book is None and doc.opening_moves == []
     finally:
-        if doc is not None:
-            await live.release(doc.id)
-        connections.mark_offline(conn)
+        _cleanup(conn)
 
 
 async def test_list_books_endpoint() -> None:

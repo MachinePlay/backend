@@ -1,34 +1,31 @@
-"""Creating and scheduling games: separate steps so tournaments
-can insert games up front and dispatch them as runner slots free up."""
+"""Creating and cancelling games. A game is created PENDING, pinned to a
+runner, whose dispatch worker (`runners/dispatch.py`) starts it."""
 
 import logging
 import random
 from uuid import UUID
 
-from machineplay import schemas
 from machineplay.schemas import GameStatus
 
+from app import signals
 from app.books import service as books
-from app.documents import ref_id
+from app.documents import ref_field, ref_id
 from app.engines.models import Engine, EngineVersion
 from app.engines.service import resolve_version
-from app.exceptions import (
-    ConflictError,
-    ForbiddenError,
-    InvalidError,
-    RunnerUnavailableError,
-)
+from app.exceptions import ConflictError, ForbiddenError, InvalidError
 from app.fields import TimeControl
-from app.games import lifecycle, live, queries as game_queries
+from app.games import lifecycle, queries as game_queries
 from app.games.models import AbortReason, Game
 from app.games.schemas import StartGameRequest, StartGameResponse
 from app.runners import connections
-from app.runners.connections import RunnerConnection
 from app.runners.models import Runner
 from app.tournaments.models import Tournament
 from app.users.models import User
 
 logger = logging.getLogger(__name__)
+
+# Single games waiting for a slot, per user.
+MAX_QUEUED = 2
 
 
 def build_game(
@@ -67,82 +64,6 @@ def build_game(
     )
 
 
-def _start_command(
-    doc: Game, white_version: EngineVersion, black_version: EngineVersion
-) -> schemas.StartGame:
-    return schemas.StartGame(
-        game_id=doc.id,
-        white=schemas.EngineConfig(
-            name=doc.white_name,
-            repository=white_version.image_repository,
-            digest=white_version.image_digest,
-        ),
-        black=schemas.EngineConfig(
-            name=doc.black_name,
-            repository=black_version.image_repository,
-            digest=black_version.image_digest,
-        ),
-        tc=doc.tc,
-        opening=list(doc.opening_moves),
-    )
-
-
-async def schedule_game(
-    doc: Game,
-    runner: RunnerConnection,
-    white_version: EngineVersion,
-    black_version: EngineVersion,
-) -> None:
-    """Reserve a slot on `runner`, send it the start command, mark it PLAYING.
-
-    No await between the capacity check and `go_live`, so concurrent
-    schedulers can't oversubscribe a runner.
-    """
-    if not connections.is_current(runner):
-        raise RunnerUnavailableError(
-            "runner went offline", details={"runner_id": str(runner.runner_id)}
-        )
-    if runner.is_full():
-        raise RunnerUnavailableError(
-            "runner is at capacity",
-            details={
-                "runner_id": str(runner.runner_id),
-                "active_games": runner.active_games,
-                "max_games": runner.max_games,
-            },
-        )
-    live.go_live(doc, runner)
-    playing = False
-    try:
-        # Before the transition, so an abort's StopGame can only come after it.
-        runner.outbox.send(_start_command(doc, white_version, black_version))
-        started = await lifecycle.transition(
-            Game.id == doc.id, from_=GameStatus.PENDING, to=GameStatus.PLAYING
-        )
-        if not started:
-            logger.info("game=%s ended while being scheduled, stopping it", doc.id)
-            runner.outbox.send(schemas.StopGame(game_id=doc.id))
-            return
-        doc.status = GameStatus.PLAYING
-        if not connections.is_current(runner):
-            # Its cleanup ran during the transition and saw a PENDING game.
-            # Nothing to rate, and a reconnect requeues it.
-            await lifecycle.transition(
-                Game.id == doc.id,
-                from_=GameStatus.PLAYING,
-                to=GameStatus.ABORTED,
-                **lifecycle.aborted(AbortReason.RUNNER_DISCONNECTED),
-            )
-            raise RunnerUnavailableError(
-                "runner went offline", details={"runner_id": str(runner.runner_id)}
-            )
-        playing = True
-    finally:
-        if not playing:
-            await live.release(doc.id)
-    logger.info("scheduled game=%s on runner=%s", doc.id, runner.runner_id)
-
-
 async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse:
     logger.info("start_game requested by user=%s", user.login)
     white = await Engine.get(payload.white_engine_id)
@@ -154,6 +75,16 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
     black_version = await resolve_version(black, payload.black_version_id)
 
     runner = connections.get_online(payload.runner_id)
+    queued = await Game.find(
+        Game.status == GameStatus.PENDING,
+        ref_field(Game.tournament) == None,
+        ref_field(Game.creator) == user.id,
+    ).count()
+    if queued >= MAX_QUEUED:
+        raise ConflictError(
+            f"you already have {queued} games waiting for a slot",
+            details={"queued": queued, "max_queued": MAX_QUEUED},
+        )
     # A one-off game has no colour-reversed twin, so any random line will do.
     book = await books.resolve(payload.book)
     opening = random.choice(book.lines) if book is not None and book.lines else []
@@ -168,12 +99,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
         book=book.slug if book is not None else None,
         opening_moves=opening,
     ).insert()
-    try:
-        await schedule_game(doc, runner, white_version, black_version)
-    except Exception:
-        await doc.delete()
-        raise
-
+    signals.runner_due(runner.runner_id)
     return StartGameResponse(
         id=doc.id,
         white=white.id,
@@ -194,7 +120,7 @@ async def cancel_game(user: User, game_id: UUID) -> None:
         raise ForbiddenError(
             "only the game's creator, its runner's owner or an admin can cancel it"
         )
-    if doc.status != GameStatus.PLAYING:
-        raise ConflictError("game is not playing")
+    if doc.status not in (GameStatus.PENDING, GameStatus.PLAYING):
+        raise ConflictError("game has already ended")
     logger.info("cancel_game game=%s by user=%s", game_id, user.login)
-    await lifecycle.abort_game(game_id, AbortReason.CANCELLED)
+    await lifecycle.abort_games(Game.id == game_id, reason=AbortReason.CANCELLED)

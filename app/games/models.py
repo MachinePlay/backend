@@ -217,6 +217,15 @@ class Game(UUIDDocument, GameFields):
                     ("created_at", ASCENDING),
                 ]
             ),
+            # The dispatch worker's single-game queue, and the per-user cap.
+            IndexModel(
+                [
+                    ("status", ASCENDING),
+                    ("tournament.$id", ASCENDING),
+                    ("runner.$id", ASCENDING),
+                    ("created_at", ASCENDING),
+                ]
+            ),
             IndexModel(
                 [
                     ("rated", ASCENDING),

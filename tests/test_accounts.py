@@ -12,12 +12,12 @@ from app.config import settings
 from app.documents import ref_field
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
+from app.games import service as games
 from app.games.models import Game
 from app.main import app
-from app.runners import connections
+from app.runners import connections, dispatch
 from app.runners.models import Runner
 from app.streaming import streams
-from app.tournaments import dispatch
 from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
 from app.users.deletion import DELETED_LOGIN, REASON
@@ -91,6 +91,37 @@ async def _tournament(
             tc=TimeControl("10+0.1"),
         ),
     )
+
+
+async def test_delete_account_aborts_the_games_it_queued_on_other_runners(
+    manifest_deletes: list[tuple[str, str]],
+) -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    bob = await User(github_id=2, login="bob").insert()
+    engine = await _engine(bob, "bot")
+    conn = await _online_runner(bob, max_games=0)
+    try:
+        version = await EngineVersion.find_one(
+            ref_field(EngineVersion.engine) == engine.id
+        )
+        assert version is not None
+        queued = await games.build_game(
+            engine,
+            engine,
+            version,
+            version,
+            tc=TimeControl("10+0.1"),
+            creator=alice,
+            runner_id=conn.runner_id,
+        ).insert()
+
+        assert await _delete_account(alice) == 204
+
+        doc = await Game.get(queued.id)
+        assert doc is not None
+        assert (doc.status, doc.abort_reason) == (GameStatus.ABORTED, REASON)
+    finally:
+        _cleanup(conn)
 
 
 async def test_delete_account_requires_login() -> None:

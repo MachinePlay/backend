@@ -2,8 +2,8 @@
 
 How a move gets from an engine to a browser, what breaks on the way, and what we
 do about it. Read this before touching `app/streaming/`,
-`app/games/lifecycle.py`, `app/runners/` (`connections.py`, `session.py`),
-`app/tournaments/dispatch.py`, or the runner's `client.py` / `game.py`.
+`app/games/lifecycle.py`, `app/runners/` (`connections.py`, `session.py`,
+`dispatch.py`), or the runner's `client.py` / `game.py`.
 
 - [1. The shape](#1-the-shape)
 - [2. Who owns what](#2-who-owns-what)
@@ -86,7 +86,7 @@ kills *X*?"
 | State | Lives in | Dies with |
 | --- | --- | --- |
 | Moves, evals, score, clocks, result, status | Mongo `Game` | nothing here |
-| Pairing queue (`PENDING` games) | Mongo `Game` | nothing here |
+| Game queue (`PENDING` games) | Mongo `Game` | nothing here |
 | Runner identity, owner, name | Mongo `Runner`, `runner.json` on the runner | nothing here |
 | Online flag, slots in use, unsent commands | `RunnerConnection` (backend memory) | **the socket** |
 | Subscriber queues, UCI tail, live-board set | `LiveGame` / `LiveStream` (backend memory) | the backend process |
@@ -122,9 +122,9 @@ sequenceDiagram
     participant R as Runner
     participant F as fastchess
 
-    U->>B: POST /game (or a tournament dispatch)
+    U->>B: POST /game (or create a tournament)
     B->>M: insert Game, PENDING
-    B->>B: reserve slot, register bus
+    B->>B: the runner's worker: reserve slot, register bus
     B-->>R: StartGame
     B->>M: PENDING → PLAYING
     R-->>B: GameStart
@@ -214,7 +214,7 @@ stateDiagram-v2
     PENDING --> PLAYING: slot reserved
     PLAYING --> ENDED: runner reports a result
     PLAYING --> ABORTED: cancel, disconnect, engine fault, backend restart
-    PENDING --> ABORTED: tournament cancelled, version missing
+    PENDING --> ABORTED: cancel, version missing
     ABORTED --> PENDING: tournament retry (same game id)
     ENDED --> [*]
     ABORTED --> [*]
@@ -226,21 +226,22 @@ to life under the same id (bugs 4 and 8).
 
 ## 4. Scheduling
 
-- A **single game** goes straight to a runner with a free slot or fails with 503.
-  There is no queue and no retry.
-- A **tournament** inserts every pairing as `PENDING` up front, pinned to one runner.
-  Those documents *are* the queue. The runner's dispatch worker, which starts and
-  stops with its session, fills free slots, oldest tournament first, in
-  `tournament_seq` order. It runs when the runner connects, and a tournament's
-  creation or the end of any game on the runner wakes it (`app/signals.py`).
+- Every game is inserted `PENDING`, pinned to one runner, and those documents
+  *are* the queue. `POST /game` inserts one, and fails with 503 only if the runner
+  is offline; a user may have 2 waiting. A **tournament** inserts every pairing up
+  front.
+- The runner's dispatch worker (`runners/dispatch.py`), which starts and stops
+  with its session, is the only scheduler. It fills free slots with single games
+  first, oldest first, then tournament games, oldest tournament first, in
+  `tournament_seq` order. It runs when the runner connects, and a game being
+  queued or the end of any game on the runner wakes it (`app/signals.py`).
 - **Retries:** games the backend aborted for a `retryable` `AbortReason`
   (`runner_disconnected`, `backend_restarted`) go back to `PENDING` on the
   worker's next pass, which for a runner that left is its reconnect, without a
   limit. Engine faults, and any abort a runner reports, stay `ABORTED`.
 - **Ratings** have one global worker, woken by every result. A tournament's last
   pass rates before marking it `COMPLETED`, since its page stops polling then.
-- **Capacity** is `RunnerConnection._game_ids`. `schedule_game` checks and reserves with
-  no `await` between, so two schedulers can't oversubscribe a runner.
+- **Capacity** is `RunnerConnection._game_ids`, filled only by the runner's worker.
 - The runner maps a slot to a CPU core; both engines of a game share it.
 
 Tournament healing works: a 4-slot tournament put through a backend outage, a
@@ -294,7 +295,7 @@ fan-out" (many processes) is the cheaper cut, with pub/sub between them and
 | --- | --- | --- |
 | Game page loses network | EventSource reconnects, gets a snapshot; the UCI panel repeats up to 100 lines **[read]** | bug 13 |
 | Home loses network | Reconnects without a snapshot: a game that ended meanwhile shows as live until a reload or the next `game_start` **[read]** | bug 12 |
-| Page opened on a pending game | No stream is opened and nothing refetches, so it stays frozen **[read]** | bug 14 |
+| Page opened on a pending game | Says "Waiting for a slot" and refetches until the game starts | fixed (bug 14) |
 | Backend restarts | Reconnect gets 502 from nginx if it lands inside the gap; EventSource then closes **for good** (HTML spec). Prod gap: 1–2 s, 5–7 s with a migration **[prod]**; Chrome retries after ~3 s | bug 6 |
 | …and lands after the gap | Game isn't on the bus, so the viewer is told `game_end`, status `ended`, no result, even if it is pending or playing **[ran]** | bug 5 |
 | Slow viewer | Queue full, move dropped, board wrong until reload **[read]** | bug 7 |
@@ -357,7 +358,7 @@ sequenceDiagram
 | Cancel a tournament during a dispatch | The game is stopped right after its `StartGame` | fixed (bug 16) |
 | Cancel exactly as it ends | The first ending applies; the second is dropped and wakes nothing | fixed (bug 4) |
 | Runner drops during scheduling | Aborted; a tournament game is requeued on reconnect | fixed (bug 9) |
-| Backend dies between inserting and scheduling a single game | `PENDING` forever **[ran]** | bug 9 |
+| Backend dies between inserting and scheduling a single game | The runner's worker starts it on its next pass | fixed (bug 9) |
 
 ## 7. Known bugs
 
@@ -371,12 +372,12 @@ sequenceDiagram
 | 6 | EventSource never recovers from a 502 | phase 0: socket activation + a reconnect wrapper |
 | 7 | A full subscriber queue drops moves (`Broadcast._publish`); the client doesn't notice the gap | phase 0: close the stream instead |
 | 8 | A retry reuses the id: a viewer who joins before the new `fen` keeps the old board and skips the new moves **[ran]**, `pgn`/`moves` aren't reset, container names collide | phase 1 (P3) |
-| 9 | Games stuck in `PLAYING`/`PENDING`: Mongo failure in cleanup, crash before scheduling. (A drop during `schedule_game` is **fixed**: it re-checks `is_current` after its update) | the phase 1 reaper |
+| 9 | Games stuck in `PLAYING`: Mongo failure in cleanup. (A drop during `schedule_game` is **fixed**: it re-checks `is_current` after its update; a crash before scheduling too, as the runner's worker serves every `PENDING` game) | the phase 1 reaper |
 | 10 | A killed runner leaves orphans, and nothing sweeps on start | phase 1 sweep |
 | 11 | Retries are unlimited | phase 1: cap, count on the retry link |
 | 12 | The list streams (Home, tournament, runners) don't catch up after a reconnect; Home's game list has nothing else refreshing it, and the runners page misses a runner going offline (the snapshot lists only online ones) | phase 0 |
 | 13 | The backend resends its UCI buffer on reconnect and `useGame` appends it to what is already shown | phase 0 |
-| 14 | A pending game's page never goes live: `useGame` streams only a `playing` game and fetches once | phase 0 |
+| 14 | A pending game's page never goes live: `useGame` streams only a `playing` game and fetches once | **fixed**: it refetches a pending game |
 | 15 | Aborting a game frees its slot in the backend at once, but on the runner only when its containers are gone. The `StartGame` sent in between is refused, and `runner at capacity` isn't retried, so a tournament loses that pairing (and dispatches another into the same gap) **[read]** | phase 0: hold the slot until the runner's `game_end` |
 | 16 | A dispatch that read a game as `PENDING` before it was aborted still sends `StartGame`. The game keeps a slot, plays to the end, and `finish_game` turns it from `aborted` to `ended` **[ran, forced]** | **fixed** (P4) |
 
@@ -451,8 +452,8 @@ Do this first: it is what lets the protocol change later.
 - [ ] Frontend: one `EventSource` wrapper that recreates a CLOSED source with backoff,
       and checks that each `move.ply` follows. It replaces five copies of open, parse and
       close, and invalidates the page's query on every `onopen` after the first.
-- [ ] Frontend: clear `uciLines` and `nextSeq` on a `fen`; refetch a `pending` game every
-      few seconds.
+- [ ] Frontend: clear `uciLines` and `nextSeq` on a `fen`.
+- [x] Frontend: refetch a `pending` game every few seconds.
 - [ ] systemd socket activation for the backend: `machineplay.socket` holds `:8888` and
       uvicorn gets `--fd 3`. Requests made during a restart wait instead of failing.
       Tried locally through `uv run`: a request made during a 4 s boot waited and got

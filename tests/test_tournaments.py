@@ -23,11 +23,10 @@ from app.exceptions import (
 from app.fields import TimeControl
 from app.games import lifecycle, service as games
 from app.games.models import AbortReason, Game
-from app.runners import connections
+from app.runners import connections, dispatch
 from app.runners.models import Runner
 from app.streaming import streams
 from app.tournaments import (
-    dispatch,
     pairings,
     queries as tournament_queries,
     service as tournaments,
@@ -158,6 +157,49 @@ async def test_create_round_robin_dispatches_up_to_capacity() -> None:
         raw = await Tournament.get_pymongo_collection().find_one({"_id": tour.id})
         assert raw is not None
         assert raw["participants"][0]["engine"] == DBRef("Engine", engines[0].id)
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_single_game_takes_the_next_slot_ahead_of_a_tournament() -> None:
+    user = await User(github_id=10, login="jo").insert()
+    e1, e2 = await _engine(user, "a"), await _engine(user, "b")
+    conn = await _online_runner(user, max_games=1)
+    try:
+        tour = await factories.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="duel",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=_entries(e1, e2),
+                games_per_pairing=2,
+                runner_id=conn.runner_id,
+            ),
+        )
+        [first] = await Game.find(Game.status == GameStatus.PLAYING).to_list()
+        wv = await engines.resolve_version(e1, None)
+        single = await games.build_game(
+            e1, e1, wv, wv, TimeControl("10+0.1"), user, runner_id=conn.runner_id
+        ).insert()
+        signals.runner_due(conn.runner_id)
+        await signals.drain()
+        assert await Game.find_one(
+            Game.id == single.id, Game.status == GameStatus.PENDING
+        )
+
+        await factories.finish_game(
+            first.id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
+        )
+        assert await Game.find_one(
+            Game.id == single.id, Game.status == GameStatus.PLAYING
+        )
+        assert (
+            await Game.find(
+                ref_field(Game.tournament) == tour.id,
+                Game.status == GameStatus.PENDING,
+            ).count()
+            == 1
+        )
     finally:
         _cleanup(conn)
 
@@ -657,7 +699,7 @@ async def test_a_game_aborted_while_dispatched_is_stopped_not_played() -> None:
         await lifecycle.abort_pending(
             Game.id == doc.id, reason=AbortReason.TOURNAMENT_CANCELLED
         )
-        await games.schedule_game(doc, conn, wv, bv)
+        await dispatch.schedule_game(doc, conn, wv, bv)
 
         assert isinstance(conn.outbox.get_nowait(), StartGame)
         assert isinstance(conn.outbox.get_nowait(), StopGame)
@@ -683,7 +725,7 @@ async def test_a_runner_leaving_during_scheduling_aborts_the_game(
 
     monkeypatch.setattr(lifecycle, "transition", runner_leaves)
     with pytest.raises(RunnerUnavailableError):
-        await games.schedule_game(doc, conn, wv, bv)
+        await dispatch.schedule_game(doc, conn, wv, bv)
 
     refreshed = await Game.get(doc.id)
     assert refreshed is not None

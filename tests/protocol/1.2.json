@@ -1,0 +1,241 @@
+{
+  "runner": {
+    "sends": [
+      {
+        "protocol": "1.2",
+        "version": "0.6.0",
+        "type": "hello",
+        "runner_id": "0b9e6693-0000-4000-8000-000000000002",
+        "name": "box",
+        "max_games": 4,
+        "hardware": {
+          "cpu_model": "AMD Ryzen 7 5800X",
+          "cpu_physical_cores": 8,
+          "cpu_logical_cores": 16,
+          "ram_total_bytes": 34359738368
+        },
+        "games": [
+          "0b9e6693-0000-4000-8000-000000000001"
+        ],
+        "draining": true
+      },
+      {
+        "type": "telemetry",
+        "cpu_percent": 42.5,
+        "ram_used_bytes": 8589934592,
+        "ram_percent": 25.0
+      },
+      {
+        "type": "draining"
+      },
+      {
+        "type": "refuse_game",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "reason": "runner at capacity"
+      },
+      {
+        "type": "snapshot",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+        "san": [
+          "e4"
+        ],
+        "evals": [
+          {
+            "depth": 12,
+            "seldepth": 18,
+            "score_cp": 31,
+            "score_mate": null,
+            "nodes": 120000,
+            "nps": 900000,
+            "time_ms": 133,
+            "pv": [
+              "e2e4",
+              "e7e5"
+            ]
+          }
+        ],
+        "white_clock": 29.8,
+        "black_clock": 30.0
+      },
+      {
+        "type": "move",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "ply": 0,
+        "uci": "e2e4",
+        "san": "e4",
+        "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+        "white_clock": 29.8,
+        "black_clock": 30.0,
+        "analysis": {
+          "depth": 12,
+          "seldepth": 18,
+          "score_cp": 31,
+          "score_mate": null,
+          "nodes": 120000,
+          "nps": 900000,
+          "time_ms": 133,
+          "pv": [
+            "e2e4",
+            "e7e5"
+          ]
+        }
+      },
+      {
+        "type": "engine_info",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "side": "black",
+        "ply": 1,
+        "info": {
+          "depth": 12,
+          "seldepth": 18,
+          "score_cp": 31,
+          "score_mate": null,
+          "nodes": 120000,
+          "nps": 900000,
+          "time_ms": 133,
+          "pv": [
+            "e2e4",
+            "e7e5"
+          ]
+        }
+      },
+      {
+        "type": "uci_log",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "lines": [
+          {
+            "side": "white",
+            "sent": true,
+            "text": "go wtime 30000 btime 30000",
+            "ply": 0
+          }
+        ]
+      },
+      {
+        "type": "game_end",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "result": "1-0",
+        "termination": "time forfeit",
+        "pgn": "[Result \"1-0\"]\n\n1. e4 1-0"
+      },
+      {
+        "type": "game_abort",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "code": "engine_failed",
+        "detail": "white crashed"
+      }
+    ],
+    "receives": [
+      {
+        "type": "start_game",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "white": {
+          "name": "saegl/stockfish:17",
+          "repository": "saegl/stockfish",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "black": {
+          "name": "saegl/stockfish:17",
+          "repository": "saegl/stockfish",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "base": 30.0,
+        "increment": 0.3,
+        "opening": [
+          "e2e4"
+        ]
+      },
+      {
+        "type": "stop_game",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001"
+      },
+      {
+        "type": "game_end_ack",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001"
+      }
+    ]
+  },
+  "play": {
+    "sends": [
+      {
+        "protocol": "1.2",
+        "version": "0.6.0",
+        "type": "hello",
+        "name": "my-engine"
+      },
+      {
+        "type": "info",
+        "search_id": "0b9e6693-0000-4000-8000-000000000003",
+        "info": {
+          "depth": 12,
+          "seldepth": 18,
+          "score_cp": 31,
+          "score_mate": null,
+          "nodes": 120000,
+          "nps": 900000,
+          "time_ms": 133,
+          "pv": [
+            "e2e4",
+            "e7e5"
+          ]
+        }
+      },
+      {
+        "type": "bestmove",
+        "search_id": "0b9e6693-0000-4000-8000-000000000003",
+        "move": "e2e4",
+        "info": {
+          "depth": 12,
+          "seldepth": 18,
+          "score_cp": 31,
+          "score_mate": null,
+          "nodes": 120000,
+          "nps": 900000,
+          "time_ms": 133,
+          "pv": [
+            "e2e4",
+            "e7e5"
+          ]
+        }
+      },
+      {
+        "type": "failed",
+        "search_id": "0b9e6693-0000-4000-8000-000000000003",
+        "reason": "engine exited with code 1"
+      },
+      {
+        "type": "uci_log",
+        "lines": [
+          {
+            "side": "white",
+            "sent": true,
+            "text": "go wtime 30000 btime 30000",
+            "ply": 0
+          }
+        ]
+      }
+    ],
+    "receives": [
+      {
+        "type": "welcome",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "open_page": true
+      },
+      {
+        "type": "search",
+        "search_id": "0b9e6693-0000-4000-8000-000000000003",
+        "game_id": "0b9e6693-0000-4000-8000-000000000001",
+        "moves": [
+          "e2e4"
+        ],
+        "clock": 2.0,
+        "increment": 0.0,
+        "restart": true
+      },
+      {
+        "type": "stop"
+      }
+    ]
+  }
+}

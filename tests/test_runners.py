@@ -86,7 +86,7 @@ async def test_stale_connection_cleanup_keeps_reconnected_runner_online() -> Non
     events = connections.runner_stream.subscribe()
     connections.mark_offline(old)  # stale cleanup is a no-op
     assert events.empty()
-    assert connections.get_online(runner_id) is new
+    assert connections.find_online(runner_id) is new
     assert connections.is_current(new)
     assert not connections.is_current(old)
 

@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tournament:
-    runner = connections.get_online(payload.runner_id)
+    runner = connections.get_available(payload.runner_id)
     book = await books.resolve(payload.book)
     book_seed = random.randrange(2**31)
     lines = books.order(book, book_seed) if book is not None else []

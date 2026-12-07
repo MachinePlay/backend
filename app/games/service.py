@@ -72,7 +72,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
     white_version = await resolve_version(white, payload.white_version_id)
     black_version = await resolve_version(black, payload.black_version_id)
 
-    runner = connections.get_online(payload.runner_id)
+    runner = connections.get_available(payload.runner_id)
     queued = await Game.find(
         Game.status == GameStatus.PENDING,
         ref_field(Game.tournament) == None,

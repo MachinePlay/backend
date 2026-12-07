@@ -22,6 +22,8 @@ class RunnerOut(BaseModel):
     description: str
     owner_login: str
     online: bool
+    # Online, finishing its games before it stops; it takes no new ones.
+    draining: bool = False
     max_games: int
     active_games: int = 0
     last_seen_at: datetime | None = None
@@ -44,6 +46,7 @@ class RunnerLiveEvent(BaseModel):
 
     runner_id: UUID
     online: bool
+    draining: bool = False
     active_games: int
     telemetry: RunnerTelemetry | None = None
 

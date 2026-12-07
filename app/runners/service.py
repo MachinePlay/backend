@@ -81,6 +81,7 @@ def _to_out(doc: Runner, games_played: int = 0) -> RunnerOut:
         description=doc.description,
         owner_login=doc.owner_login,
         online=conn is not None,
+        draining=conn is not None and conn.draining,
         max_games=doc.max_games,
         active_games=conn.active_games if conn is not None else 0,
         last_seen_at=doc.last_seen_at,

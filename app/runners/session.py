@@ -39,18 +39,19 @@ async def runner_session(ws: WebSocket) -> None:
         return
 
     runner = await connections.take_over(
-        hello.runner_id, hello.max_games, hello.protocol
+        hello.runner_id, hello.max_games, hello.protocol, hello.draining
     )
     try:
         logger.info(
             "runner connected id=%s name=%s owner=%s max_games=%d games=%d "
-            "machineplay=%s",
+            "machineplay=%s draining=%s",
             hello.runner_id,
             doc.name,
             user.login,
             hello.max_games,
             len(hello.games),
             hello.version,
+            hello.draining,
         )
         await _serve(ws, runner, hello)
     finally:
@@ -73,6 +74,10 @@ async def _serve(ws: WebSocket, runner: RunnerConnection, hello: schemas.Hello) 
                 RunnerTelemetry.model_validate(message, from_attributes=True)
             )
             connections.runner_stream.broadcast(connections.live_event(runner))
+        elif isinstance(message, schemas.Draining):
+            if not runner.draining:
+                logger.info("runner draining id=%s", hello.runner_id)
+                connections.mark_draining(runner)
         elif isinstance(message, schemas.Hello):
             logger.warning("unexpected duplicate hello from runner")
         else:

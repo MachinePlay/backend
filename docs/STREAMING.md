@@ -16,9 +16,8 @@ do about it. Read this before touching `app/streaming/`,
 - [9. Plan](#9-plan)
 - [10. Open questions](#10-open-questions)
 
-Sections 1–8 describe the code as of phase 1 (2026-12-08, runner 0.5.0). Section 9's
-phase 2 is not built. Evidence is marked: **[ran]** reproduced on
-a local stack, **[prod]** seen in the production journal, **[read]** from reading
+Sections 1–8 describe the code as of phase 2 (2026-12-08, runner 0.6.0); section 9's
+plan is built. Evidence is marked: **[ran]** reproduced on a local stack, **[prod]** seen in the production journal, **[read]** from reading
 the code only, as is anything unmarked.
 
 ## 1. The shape
@@ -95,8 +94,8 @@ kills *X*?"
 | Trace log, PGN | a temp directory on the runner | the game task |
 
 **A game lives as long as the runner process playing it** (P1), not the socket
-it was started on: point 1 above. Restarting the runner still loses its games;
-phase 2 makes it wait for them.
+it was started on: point 1 above. Stopping the runner (SIGTERM, Ctrl-C) drains it:
+it takes no new games and exits once its games end. Killing it loses them.
 
 What survives what (✅ survives, 🔁 a tournament game is replayed as a new game,
 ❌ lost):
@@ -107,7 +106,8 @@ What survives what (✅ survives, 🔁 a tournament game is replayed as a new ga
 | Browser drops its network | ✅ | ✅ | ✅ reconnects |
 | Backend restart | ✅ | ✅ | ✅ catches up |
 | Runner's network blips | ✅ | ✅ | ✅ "runner reconnecting", then catches up |
-| Runner restart | 🔁 | ❌ | "aborted", with a link to the replay |
+| Runner stop or restart | ✅ waits for it | ✅ waits for it | ✅ |
+| Runner killed, or stopped twice | 🔁 | ❌ | "aborted", with a link to the replay |
 | Runner gone for good | 🔁 if it ever comes back | ❌ after an hour | "runner reconnecting" for an hour, then "aborted" |
 
 ## 3. The protocols
@@ -158,7 +158,8 @@ search or log line, so a game's first move is ply 0.
 
 | Direction | Message | Effect |
 | --- | --- | --- |
-| → backend | `hello` | first frame: protocol and package version, runner id, hostname, `max_games`, hardware, and the games it holds (1.1) |
+| → backend | `hello` | first frame: protocol and package version, runner id, hostname, `max_games`, hardware, the games it holds (1.1), and whether it is draining (1.2) |
+| → backend | `draining` | it takes no new games and exits once its games end (1.2); resent on every connect while it lasts |
 | → backend | `telemetry` | CPU/RAM every 2 s, never persisted |
 | → backend | `refuse_game` | the runner won't play a `start_game`; back to `PENDING`, no wake-up |
 | → backend | `snapshot` | replaces moves, evals, score, clocks |
@@ -294,7 +295,9 @@ A finished game never comes back: a retry is a new `Game` (P3).
   is offline; a user may have 2 waiting. A **tournament** inserts every pairing up
   front.
 - The runner's dispatch worker (`runners/dispatch.py`), which starts and stops
-  with its session, is the only scheduler. It fills free slots with single games
+  with its session, is the only scheduler. It schedules nothing on a draining
+  runner, whose queued games wait for its next process; `POST /game` and a new
+  tournament refuse one with 503, and the pickers show it as shutting down. It fills free slots with single games
   first, oldest first, then tournament games, oldest tournament first, in
   `tournament_seq` order. It runs when the runner connects, and a game being
   queued or the end of any game on the runner wakes it (`app/signals.py`).
@@ -412,8 +415,9 @@ sequenceDiagram
 
 | Fault | Today | Verdict |
 | --- | --- | --- |
-| Ctrl-C | Clean: games cancelled, containers removed | fine |
-| systemd stop/restart | No SIGTERM handler; the cgroup kill takes fastchess with it and containers exit on EOF **[ran]**. An engine that ignores EOF stays | ok in practice |
+| Ctrl-C, SIGTERM | Drains: sends `draining`, refuses `start_game`, exits once every game has ended and its result is acknowledged. fastchess and `docker` run in sessions of their own, so the terminal's Ctrl-C doesn't reach them **[ran]** | fixed (phase 2) |
+| A second Ctrl-C or SIGTERM | Games cancelled, containers removed, exit; reconnecting aborts them as `runner_restarted`. `uv run` forwards the terminal's Ctrl-C to a runner that already got it, so a repeat within a second counts once **[ran]** | fine |
+| systemd stop/restart | `KillMode=mixed`: SIGTERM to uv alone, which forwards it, so the runner drains; SIGKILL to the rest after `TimeoutStopSec` (1 h), and the next start sweeps the containers | fixed (phase 2) |
 | `kill`, OOM, SIGKILL of the runner alone | fastchess and the containers play on as orphans until the next start removes the containers labelled with its runner id; fastchess then exits. Its games are aborted as `runner_restarted` **[ran]** | fixed (bug 10) |
 | Laptop suspends | Games resume on wake, unless it slept past a game's wallclock limit (`wallclock_timeout`, seen with SIGSTOP) or past the reaper's hour **[ran]** | fine |
 | Docker down, pull fails | Aborted: `image_pull_failed` / `runner_error` | fine |
@@ -463,17 +467,9 @@ sequenceDiagram
 | --- | --- |
 | `frontend: just deploy` | untouched |
 | `backend: just deploy` | nothing lost: games play on, runners reconnect within seconds and resume them, pages wait out the restart on the socket. The official runner is *not* restarted: it keeps old code against a new backend |
-| `machineplay: just deploy` | restarts the official runner, so **its games** restart or are lost; then the backend |
+| `machineplay: just deploy` | nothing lost: pulls, then `restart --no-block`s the official runner, which drains and comes back on the new code once its games end (`just logs` shows when). The backend isn't restarted: its deploy already pulled the same `machineplay` (P8) |
 | PyPI release | nothing, until a volunteer upgrades |
-| `malganis: just deploy` | nothing, unless nginx, Mongo or Docker restarts |
-
-Before restarting a runner, until phase 2, look first:
-
-```sh
-curl -s https://api.machineplay.org/runners |
-  jq -r '.[] | select(.active_games > 0) | "\(.name): \(.active_games)"'
-```
-
+| `malganis: just deploy` | nothing, unless nginx, Mongo or Docker restarts. A change to the runner's unit restarts it, and the switch waits for its drain |
 ## 9. Plan
 
 Each phase ships alone and is useful alone.
@@ -490,7 +486,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | Phase 0 | restart all | restart all | restart all | restart all, orphans |
 | Phase 1, built | **nothing lost** | **nothing lost** | restart all | restart all, swept |
-| Phase 2 | nothing lost | nothing lost | **waits for games** | restart all, swept |
+| Phase 2, built | nothing lost | nothing lost | **waits for games** | restart all, swept |
 
 A machine reboot or a Docker daemon restart still kills games in every phase.
 
@@ -580,14 +576,22 @@ whose orphans the next start swept.
 
 ### Phase 2: drain
 
-- [ ] First SIGTERM or Ctrl-C: send `draining`, take no games, exit when the last one
-      ends. Second: cancel games and exit, as Ctrl-C does today.
-- [ ] fastchess gets its own session, or the terminal's Ctrl-C hits it directly.
-- [ ] Backend: draining runners are skipped by dispatch and refused in the UI.
-- [ ] systemd: `KillMode=mixed` (the default sends SIGTERM to fastchess as well),
-      a long `TimeoutStopSec`, and `restart --no-block` in the deploy script. Check that
-      `uv run` forwards SIGTERM, or exec the venv's binary.
-- [ ] `deploy-machineplay-cli` stops restarting the backend.
+Protocol 1.2, runner 0.6.0.
+
+- [x] First SIGTERM or Ctrl-C: send `draining`, take no games, exit when the last one
+      ends and its result is acknowledged. Second: cancel games and exit.
+- [x] fastchess gets its own session, or the terminal's Ctrl-C hits it directly.
+- [x] Backend: draining runners are skipped by dispatch and refused in the UI.
+- [x] systemd: `KillMode=mixed` (the default sends SIGTERM to fastchess as well),
+      `TimeoutStopSec=1h`, and `restart --no-block` in the deploy script. `uv run`
+      forwards SIGTERM **[ran]**, so it stays.
+- [x] `deploy-machineplay-cli` stops restarting the backend.
+
+`tests/test_resume.py` covers a runner draining mid-session and one that connects
+draining. On the local stack **[ran]**: Ctrl-C to a runner's process group with two
+games playing, a uvicorn reload during the drain (the runner reconnected draining and
+both games resumed), both results stored, and the runner exiting with no container
+left.
 
 How long it takes, at worst, is the runner's own wall-clock limit:
 

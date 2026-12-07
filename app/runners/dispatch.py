@@ -58,6 +58,10 @@ async def schedule_game(
         raise RunnerUnavailableError(
             "runner went offline", details={"runner_id": str(runner.runner_id)}
         )
+    if runner.draining:
+        raise RunnerUnavailableError(
+            "runner is shutting down", details={"runner_id": str(runner.runner_id)}
+        )
     if runner.is_full():
         raise RunnerUnavailableError(
             "runner is at capacity",
@@ -159,7 +163,7 @@ async def _fill(
     runner is full. Limited: thousands may be pending. Each game is tried once
     per pass, so one the runner refuses waits for the next wake-up."""
     tried: list[UUID] = []
-    while not conn.is_full():
+    while not conn.is_full() and not conn.draining:
         pending = (
             await Game.find(
                 Game.status == GameStatus.PENDING, NotIn(Game.id, tried), *queue

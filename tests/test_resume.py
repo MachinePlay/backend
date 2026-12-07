@@ -1,5 +1,5 @@
-"""Phase 1 of STREAMING.md: a game outlives its socket, and a runner and the
-backend reconcile on every connect."""
+"""Phases 1 and 2 of STREAMING.md: a game outlives its socket, a runner and the
+backend reconcile on every connect, and a draining runner gets no new games."""
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -13,10 +13,11 @@ from machineplay.schemas import PROTOCOL, REFUSED, HardwareInfo
 from app import signals
 from app.auth.tokens import mint_token
 from app.documents import utcnow
-from app.engines.models import Engine
+from app.engines.models import Engine, EngineVersion
+from app.exceptions import RunnerUnavailableError
 from app.games import live, service as games
 from app.games.models import AbortReason, Game, GameStatus
-from app.runners import connections, reaper, session
+from app.runners import connections, reaper, service as runners, session
 from app.runners.models import Runner
 from app.streaming import sse, streams
 from app.streaming.schemas import GameEndEvent, MoveEvent, SnapshotEvent
@@ -49,7 +50,11 @@ class FakeRunner:
         self.task: asyncio.Task[None] | None = None
 
     async def connect(
-        self, games: list[UUID], protocol: str = PROTOCOL, max_games: int = 1
+        self,
+        games: list[UUID],
+        protocol: str = PROTOCOL,
+        max_games: int = 1,
+        draining: bool = False,
     ) -> FakeWS:
         """Once its session has reconciled and started its dispatch worker."""
         previous = connections.find_online(self.id)
@@ -61,6 +66,7 @@ class FakeRunner:
             max_games=max_games,
             hardware=_HW,
             games=games,
+            draining=draining,
         )
         self.ws = ws = FakeWS(
             [hello.model_dump_json()], f"Bearer {self.token}", hold=True
@@ -94,7 +100,9 @@ class FakeRunner:
 
     @property
     def conn(self) -> connections.RunnerConnection:
-        return connections.get_online(self.id)
+        conn = connections.find_online(self.id)
+        assert conn is not None
+        return conn
 
 
 @pytest.fixture
@@ -323,3 +331,55 @@ async def test_the_reaper_spares_an_online_runner(runner: FakeRunner) -> None:
     )
     await reaper.reap(started_at=utcnow() - 2 * reaper.RUNNER_GRACE)
     assert await _status(game.id) == GameStatus.PLAYING
+
+
+async def _queued(fake: FakeRunner) -> Game:
+    engine = await Engine(name="q", owner=fake.user, owner_login="ada").insert()
+    version = await EngineVersion(
+        engine=engine, version="v1", image_repository="ada/q", image_digest="sha256:a"
+    ).insert()
+    return await factories.game(
+        engine,
+        runner=Runner.link_from_id(fake.id),
+        white_version=version,
+        black_version=version,
+    ).insert()
+
+
+async def test_a_draining_runner_plays_out_its_games_and_gets_no_new_ones(
+    runner: FakeRunner,
+) -> None:
+    game = await _playing(runner)
+    await runner.connect([game.id], max_games=2)
+    runner.send(schemas.Draining())
+    await _until(lambda: runner.conn.draining)
+    [listed] = await runners.list_runners()
+    assert listed.draining and connections.live_snapshot()[0].draining
+    with pytest.raises(RunnerUnavailableError):
+        connections.get_available(runner.id)
+
+    queued = await _queued(runner)
+    signals.runner_due(runner.id)
+    await signals.drain()
+    assert await _status(queued.id) == GameStatus.PENDING
+
+    runner.send(_end(game.id))
+    await _until(lambda: _is(game.id, GameStatus.ENDED))
+    await signals.drain()
+    assert await _status(queued.id) == GameStatus.PENDING
+    assert not any(isinstance(m, schemas.StartGame) for m in runner.received())
+
+
+async def test_a_runner_draining_when_it_connects_gets_no_games(
+    runner: FakeRunner,
+) -> None:
+    queued = await _queued(runner)
+    await runner.connect([], draining=True)
+    assert runner.conn.draining
+    assert await _status(queued.id) == GameStatus.PENDING
+    assert runner.received() == []
+
+    # Its next process takes them.
+    await runner.drop()
+    await runner.connect([])
+    await _until(lambda: _is(queued.id, GameStatus.PLAYING))

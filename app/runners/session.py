@@ -8,9 +8,9 @@ from machineplay.play_protocol import REFUSED
 
 from app import ws as app_ws
 from app.exceptions import NotFoundError
+from app.games.lifecycle import abort_game, finish_game, persist_event
 from app.runners import connections, service as runners
-from app.streaming.lifecycle import abort_game, finish_game, persist_event
-from app.streaming.streams import game_registry, live_stream, runner_stream
+from app.streaming.streams import game_registry, live_stream
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ async def runner_session(ws: WebSocket) -> None:
                 await live_stream.broadcast(game_id, event)
             case schemas.Telemetry() as telemetry:
                 runner.update_telemetry(telemetry)
-                runner_stream.broadcast(connections.live_event(runner))
+                connections.runner_stream.broadcast(connections.live_event(runner))
             case schemas.Introduction():
                 logger.warning("unexpected duplicate intro from runner")
 

@@ -10,13 +10,14 @@ from app.documents import ref_field, ref_id
 from app.engines import queries as engine_queries
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
+from app.games import lifecycle
 from app.games.models import Game
 from app.main import app
 from app.ratings import glicko2, service as ratings
 from app.ratings.models import Rating, RatingCategory
 from app.runners import connections
 from app.runners.models import Runner
-from app.streaming import lifecycle, streams
+from app.streaming import streams
 from app.tournaments import queries as tournament_queries, service as tournaments
 from app.tournaments.models import Tournament, TournamentFormat
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry

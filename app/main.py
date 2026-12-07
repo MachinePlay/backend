@@ -13,6 +13,7 @@ from app.books import service as books
 from app.books.router import router as books_router
 from app.config import settings
 from app.engines.router import router as engines_router
+from app.games import lifecycle
 from app.games.router import router as games_router
 from app.play.router import router as play_router
 from app.ratings import service as ratings
@@ -22,7 +23,6 @@ from app.registry.router import router as registry_router
 from app.runners import connections
 from app.runners.router import router as runners_router
 from app.seo.router import router as seo_router
-from app.streaming import lifecycle
 from app.streaming.router import router as streaming_router
 from app.tournaments import dispatch
 from app.tournaments.router import router as tournaments_router
@@ -95,7 +95,7 @@ TAGS_METADATA = [
     {
         "name": "Runners",
         "description": "The machines that play games: registered runners with "
-        "their hardware and live online status.",
+        "their hardware and live online status, and the runner WebSocket.",
     },
     {
         "name": "Games",
@@ -122,8 +122,7 @@ TAGS_METADATA = [
     },
     {
         "name": "Live streaming",
-        "description": "Server-Sent Events for live game updates and the runner "
-        "WebSocket.",
+        "description": "Server-Sent Events for live game updates.",
     },
 ]
 

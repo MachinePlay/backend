@@ -17,12 +17,11 @@ from app.auth.models import ApiToken
 from app.documents import ref_field
 from app.engines import service as engines
 from app.engines.models import Engine
-from app.games import queries as game_queries
+from app.games import lifecycle, queries as game_queries
 from app.games.models import Game
 from app.play import service as play
 from app.runners import connections
 from app.runners.models import Runner
-from app.streaming import lifecycle
 from app.tournaments import service as tournaments
 from app.tournaments.models import Tournament, TournamentStatus
 from app.users.models import User

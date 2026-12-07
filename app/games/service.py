@@ -1,4 +1,4 @@
-"""Game lifecycle. Creating and scheduling are separate steps so tournaments
+"""Creating and scheduling games: separate steps so tournaments
 can insert games up front and dispatch them as runner slots free up."""
 
 import logging
@@ -18,13 +18,13 @@ from app.exceptions import (
     RunnerUnavailableError,
 )
 from app.fields import TimeControl
-from app.games import queries as game_queries
+from app.games import lifecycle, queries as game_queries
 from app.games.models import Game
 from app.games.schemas import StartGameRequest, StartGameResponse
 from app.runners import connections
 from app.runners.connections import RunnerConnection
 from app.runners.models import Runner
-from app.streaming import lifecycle, streams
+from app.streaming import streams
 from app.tournaments.models import Tournament
 from app.users.models import User
 

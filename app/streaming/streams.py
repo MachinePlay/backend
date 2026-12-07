@@ -10,26 +10,8 @@ from machineplay.schemas import GameStatus
 
 from app.exceptions import NotFoundError
 from app.games.models import Game
-from app.runners.schemas import RunnerLiveEvent
 
 logger = logging.getLogger(__name__)
-
-
-def snapshot_event(doc: Game) -> schemas.FenEvent:
-    """The full current state of `doc`, for bootstrapping a subscriber."""
-    return schemas.FenEvent(
-        fen=doc.fen,
-        ply=len(doc.moves),
-        white_name=doc.white_name,
-        black_name=doc.black_name,
-        moves=doc.moves,
-        evals=doc.evals,
-        white_clock=doc.white_clock,
-        black_clock=doc.black_clock,
-        result=doc.result,
-        status=doc.status,
-        game_id=doc.id,
-    )
 
 
 class Broadcast[T]:
@@ -112,16 +94,8 @@ class LiveStream(Broadcast[tuple[UUID, schemas.GameStreamEvent]]):
             if doc is None or doc.status != GameStatus.PLAYING:
                 continue
             self.tracked.add(gid)
-            self._publish((gid, snapshot_event(doc)))
+            self._publish((gid, doc.snapshot_event()))
             return
-
-
-class RunnerStream(Broadcast[RunnerLiveEvent]):
-    def __init__(self) -> None:
-        super().__init__(label="runner stream", maxsize=256)
-
-    def broadcast(self, event: RunnerLiveEvent) -> None:
-        self._publish(event)
 
 
 class GameRegistry:
@@ -147,4 +121,3 @@ class GameRegistry:
 
 game_registry = GameRegistry()
 live_stream = LiveStream()
-runner_stream = RunnerStream()

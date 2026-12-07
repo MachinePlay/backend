@@ -14,10 +14,11 @@ from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
 from app.exceptions import ForbiddenError, InvalidError
 from app.fields import TimeControl
+from app.games import lifecycle
 from app.games.models import Game
 from app.runners import connections
 from app.runners.models import Runner
-from app.streaming import lifecycle, streams
+from app.streaming import streams
 from app.tournaments import (
     dispatch,
     pairings,

@@ -1,10 +1,17 @@
+from collections.abc import AsyncIterable
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, WebSocket
+from fastapi.sse import EventSourceResponse
 
 from app.auth.dependencies import CurrentUser
-from app.runners import service as runners
-from app.runners.schemas import RunnerDetailOut, RunnerOut, RunnerUpdateRequest
+from app.runners import connections, service as runners, session
+from app.runners.schemas import (
+    RunnerDetailOut,
+    RunnerLiveEvent,
+    RunnerOut,
+    RunnerUpdateRequest,
+)
 
 router = APIRouter(tags=["Runners"])
 
@@ -30,3 +37,18 @@ async def update_runner(
 ) -> RunnerOut:
     """Edit a runner's name/description (owner only)."""
     return await runners.edit_runner(user, runner_id, payload)
+
+
+@router.get(
+    "/stream/runners",
+    response_class=EventSourceResponse,
+    responses={200: {"model": RunnerLiveEvent}},
+)
+async def sse_runner_stream() -> AsyncIterable[RunnerLiveEvent]:
+    async for event in connections.live_events():
+        yield event
+
+
+@router.websocket("/ws")
+async def runner_websocket(ws: WebSocket) -> None:
+    await session.runner_session(ws)

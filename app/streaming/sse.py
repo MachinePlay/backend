@@ -1,4 +1,4 @@
-"""SSE event sources: one per game, the home-page aggregate, and runners."""
+"""SSE event sources: one per game, and the home-page aggregate."""
 
 import asyncio
 import logging
@@ -9,15 +9,8 @@ from machineplay import schemas
 
 from app.exceptions import NotFoundError
 from app.games.models import Game
-from app.runners import connections
-from app.runners.schemas import RunnerLiveEvent
 from app.streaming.schemas import LiveStreamEvent
-from app.streaming.streams import (
-    game_registry,
-    live_stream,
-    runner_stream,
-    snapshot_event,
-)
+from app.streaming.streams import game_registry, live_stream
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +35,7 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[schemas.GameStreamEv
         snapshot_ply = -1
         if doc is not None:
             snapshot_ply = len(doc.moves)
-            yield snapshot_event(doc)
+            yield doc.snapshot_event()
         if game.uci_lines:
             yield schemas.UciLogEvent(lines=list(game.uci_lines))
 
@@ -73,16 +66,3 @@ async def live_event_stream() -> AsyncIterator[LiveStreamEvent]:
             yield LiveStreamEvent(game_id=game_id, event=event)
     finally:
         live_stream.unsubscribe(q)
-
-
-async def runner_event_stream() -> AsyncIterator[RunnerLiveEvent]:
-    """Snapshot of online runners, then live events. Subscribing first may
-    deliver a runner twice; the client merges by id."""
-    q = runner_stream.subscribe()
-    try:
-        for event in connections.live_snapshot():
-            yield event
-        while True:
-            yield await q.get()
-    finally:
-        runner_stream.unsubscribe(q)

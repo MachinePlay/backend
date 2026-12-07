@@ -16,11 +16,10 @@ from app.documents import ref_field, ref_id, utcnow
 from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
 from app.exceptions import ConflictError, ForbiddenError, InvalidError
-from app.games import service as games
+from app.games import lifecycle, service as games
 from app.games.models import Game
 from app.runners import connections
 from app.runners.models import Runner
-from app.streaming import lifecycle
 from app.tournaments import queries as tournament_queries
 from app.tournaments.dispatch import dispatch_runner
 from app.tournaments.models import (

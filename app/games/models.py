@@ -3,7 +3,7 @@ from typing import ClassVar
 from uuid import UUID
 
 from beanie import Link
-from machineplay.schemas import GameStatus, SearchInfo, UciLine
+from machineplay.schemas import FenEvent, GameStatus, SearchInfo, UciLine
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
@@ -130,6 +130,22 @@ class Game(UUIDDocument, GameFields):
     # The live stream carries the full UCI transcript; only this tail is kept.
     uci_tail: list[UciLine] = Field(default_factory=list)
     pgn: str | None = None
+
+    def snapshot_event(self) -> FenEvent:
+        """The full current state, for bootstrapping a subscriber."""
+        return FenEvent(
+            fen=self.fen,
+            ply=len(self.moves),
+            white_name=self.white_name,
+            black_name=self.black_name,
+            moves=self.moves,
+            evals=self.evals,
+            white_clock=self.white_clock,
+            black_clock=self.black_clock,
+            result=self.result,
+            status=self.status,
+            game_id=self.id,
+        )
 
     class Settings:
         # Side indexes cover the engine game stats, the runner one its game

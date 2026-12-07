@@ -1,17 +1,28 @@
 """Live runner connections, in memory. "Online" means present in ``_online``."""
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from uuid import UUID
 
 from machineplay import schemas
 
 from app.exceptions import RunnerUnavailableError
 from app.runners.schemas import RunnerLiveEvent
-from app.streaming.streams import runner_stream
+from app.streaming.streams import Broadcast
 from app.ws import Outbox
 
 logger = logging.getLogger(__name__)
+
+
+class RunnerStream(Broadcast[RunnerLiveEvent]):
+    def __init__(self) -> None:
+        super().__init__(label="runner stream", maxsize=256)
+
+    def broadcast(self, event: RunnerLiveEvent) -> None:
+        self._publish(event)
+
+
+runner_stream = RunnerStream()
 
 
 class RunnerConnection:
@@ -60,8 +71,20 @@ def live_event(conn: RunnerConnection) -> RunnerLiveEvent:
 
 
 def live_snapshot() -> list[RunnerLiveEvent]:
-    """Current live status of every online runner (SSE bootstrap)."""
     return [live_event(conn) for conn in _online.values()]
+
+
+async def live_events() -> AsyncIterator[RunnerLiveEvent]:
+    """Snapshot of online runners, then live events (SSE). Subscribing first
+    may deliver a runner twice; the client merges by id."""
+    q = runner_stream.subscribe()
+    try:
+        for event in live_snapshot():
+            yield event
+        while True:
+            yield await q.get()
+    finally:
+        runner_stream.unsubscribe(q)
 
 
 def mark_online(runner_id: UUID, max_games: int) -> RunnerConnection:

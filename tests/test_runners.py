@@ -10,12 +10,13 @@ from starlette.datastructures import URL
 
 from app.auth.tokens import mint_token
 from app.engines.models import Engine
+from app.games import lifecycle
 from app.games.models import Game
 from app.main import app
-from app.runners import connections, service as runners
+from app.runners import connections, service as runners, session
 from app.runners.models import Runner
 from app.runners.schemas import RunnerUpdateRequest
-from app.streaming import lifecycle, session, streams
+from app.streaming import streams
 from app.users.models import User
 from tests import factories
 
@@ -64,7 +65,7 @@ async def test_stale_connection_cleanup_keeps_reconnected_runner_online() -> Non
     old = connections.mark_online(runner_id, max_games=4)
     new = connections.mark_online(runner_id, max_games=4)  # reconnect supersedes
 
-    events = streams.runner_stream.subscribe()
+    events = connections.runner_stream.subscribe()
     connections.mark_offline(old)  # stale cleanup is a no-op
     assert events.empty()
     assert connections.get_online(runner_id) is new
@@ -76,7 +77,7 @@ async def test_stale_connection_cleanup_keeps_reconnected_runner_online() -> Non
     event = events.get_nowait()
     assert event.runner_id == runner_id
     assert event.online is False
-    streams.runner_stream.unsubscribe(events)
+    connections.runner_stream.unsubscribe(events)
 
 
 async def test_get_runner_detail() -> None:
@@ -244,11 +245,11 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
         f"Bearer {token}",
     )
 
-    feed = streams.runner_stream.subscribe()
+    feed = connections.runner_stream.subscribe()
     try:
         await session.runner_session(ws)  # type: ignore[arg-type]
     finally:
-        streams.runner_stream.unsubscribe(feed)
+        connections.runner_stream.unsubscribe(feed)
 
     # Static hardware is persisted on the durable doc (survives offline).
     doc = await Runner.get(runner_id)

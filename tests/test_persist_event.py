@@ -5,8 +5,8 @@ from machineplay import schemas
 from machineplay.schemas import GameStatus
 
 from app.engines.models import Engine
+from app.games.lifecycle import persist_event
 from app.games.models import Game, Score
-from app.streaming.lifecycle import persist_event
 from app.users.models import User
 from tests import factories
 

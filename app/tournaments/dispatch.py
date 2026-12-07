@@ -10,11 +10,10 @@ from machineplay.schemas import GameEndEvent, GameStatus
 from app.documents import ref_field, utcnow
 from app.engines.models import EngineVersion
 from app.exceptions import RunnerUnavailableError
-from app.games import service as games
+from app.games import lifecycle, service as games
 from app.games.models import Game
 from app.runners import connections
 from app.runners.connections import RunnerConnection
-from app.streaming import lifecycle
 from app.tournaments.models import Tournament, TournamentStatus
 
 logger = logging.getLogger(__name__)

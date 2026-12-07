@@ -12,11 +12,12 @@ from app.config import settings
 from app.documents import ref_field
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
+from app.games import lifecycle
 from app.games.models import Game
 from app.main import app
 from app.runners import connections
 from app.runners.models import Runner
-from app.streaming import lifecycle, streams
+from app.streaming import streams
 from app.tournaments import service as tournaments
 from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry

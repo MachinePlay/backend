@@ -5,7 +5,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
-from machineplay.play_protocol import REFUSED
+from machineplay.schemas import REFUSED, ClientHello, protocol_tuple
 from pydantic import BaseModel, ValidationError
 
 from app.auth import tokens
@@ -14,6 +14,8 @@ from app.users.models import User
 logger = logging.getLogger(__name__)
 
 HELLO_TIMEOUT = 10.0
+# The oldest protocol either socket serves (STREAMING.md, P7 and P9).
+MIN_PROTOCOL = "1.0"
 UPGRADE = "this machineplay is too old: upgrade it"
 
 
@@ -27,10 +29,8 @@ class Outbox[M: BaseModel](asyncio.Queue[M | str]):
         self.put_nowait(reason)
 
 
-async def accept[H: BaseModel](
-    ws: WebSocket,
-    hello: type[H],
-    supported: Callable[[H], bool] = lambda _: True,
+async def accept[H: ClientHello](
+    ws: WebSocket, hello: type[H]
 ) -> tuple[User, H] | None:
     """Authenticate, accept and read the hello; None once the socket is closed."""
     # Before accept, so a bad token is a 403, not a closed socket.
@@ -52,8 +52,11 @@ async def accept[H: BaseModel](
     try:
         message = hello.model_validate_json(text)
     except ValidationError:
+        # Includes a hello with no protocol: what 0.3.0 and older send.
         message = None
-    if message is None or not supported(message):
+    if message is None or protocol_tuple(message.protocol) < protocol_tuple(
+        MIN_PROTOCOL
+    ):
         await ws.close(REFUSED, UPGRADE)
         return None
     return user, message

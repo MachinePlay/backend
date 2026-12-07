@@ -16,44 +16,41 @@ from app.users.models import User
 logger = logging.getLogger(__name__)
 
 
-async def upsert_on_connect(
-    user: User,
-    runner_id: UUID,
-    name: str,
-    max_games: int,
-    hardware: schemas.HardwareInfo,
-) -> Runner | None:
+async def upsert_on_connect(user: User, hello: schemas.Hello) -> Runner | None:
     """Create the runner's doc on first connect, or refresh what it reports.
 
     Name and description are only seeded, so the owner's edits survive. None if
     the id belongs to another owner.
     """
-    doc = await Runner.get(runner_id)
-    now = utcnow()
+    reported = {
+        "max_games": hello.max_games,
+        "hardware": hello.hardware,
+        "protocol": hello.protocol,
+        "version": hello.version,
+        "last_seen_at": utcnow(),
+    }
+    doc = await Runner.get(hello.runner_id)
     if doc is None:
         doc = Runner(
-            id=runner_id,
+            id=hello.runner_id,
             owner=user,
             owner_login=user.login,
-            name=name,
-            max_games=max_games,
-            hardware=hardware,
-            last_seen_at=now,
+            name=hello.name,
+            **reported,
         )
         await doc.insert()
-        logger.info("registered new runner id=%s owner=%s", runner_id, user.login)
+        logger.info("registered new runner id=%s owner=%s", hello.runner_id, user.login)
         return doc
     if ref_id(doc.owner) != user.id:
         logger.warning(
             "runner id=%s owned by %s; rejecting connect from %s",
-            runner_id,
+            hello.runner_id,
             doc.owner_login,
             user.login,
         )
         return None
-    doc.max_games = max_games
-    doc.hardware = hardware
-    doc.last_seen_at = now
+    for field, value in reported.items():
+        setattr(doc, field, value)
     await doc.save()
     return doc
 
@@ -88,6 +85,8 @@ def _to_out(doc: Runner, games_played: int = 0) -> RunnerOut:
         active_games=conn.active_games if conn is not None else 0,
         last_seen_at=doc.last_seen_at,
         hardware=doc.hardware,
+        protocol=doc.protocol,
+        version=doc.version,
         telemetry=conn.latest_telemetry if conn is not None else None,
         games_played=games_played,
     )

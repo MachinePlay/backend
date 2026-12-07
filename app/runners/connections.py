@@ -23,13 +23,17 @@ runner_stream = RunnerStream()
 
 
 class RunnerConnection:
-    """Live state of one connected runner: its command queue and in-flight games."""
+    """Live state of one connected runner: its command queue and the games
+    holding its slots."""
 
     def __init__(self, runner_id: UUID, max_games: int):
         self.runner_id = runner_id
         self.max_games = max_games
         self.outbox: Outbox[schemas.BackendMessage] = Outbox()
         self._game_ids: set[UUID] = set()
+        # Stopped, but still holding a slot until the runner reports the end:
+        # its containers outlive the abort.
+        self._stopping: set[UUID] = set()
         self.latest_telemetry: RunnerTelemetry | None = None
 
     @property
@@ -40,16 +44,25 @@ class RunnerConnection:
         return len(self._game_ids) >= self.max_games
 
     def is_playing(self, game_id: UUID) -> bool:
-        return game_id in self._game_ids
+        return game_id in self._game_ids and game_id not in self._stopping
+
+    def is_stopping(self, game_id: UUID) -> bool:
+        return game_id in self._stopping
 
     def track_game(self, game_id: UUID) -> None:
         self._game_ids.add(game_id)
 
+    def stop_game(self, game_id: UUID) -> None:
+        self._stopping.add(game_id)
+        self.outbox.send(schemas.StopGame(game_id=game_id))
+
     def untrack_game(self, game_id: UUID) -> None:
         self._game_ids.discard(game_id)
+        self._stopping.discard(game_id)
 
     def game_ids(self) -> list[UUID]:
-        return list(self._game_ids)
+        """The games it is playing, not those it is stopping."""
+        return list(self._game_ids - self._stopping)
 
     def update_telemetry(self, telemetry: RunnerTelemetry) -> None:
         self.latest_telemetry = telemetry
@@ -78,8 +91,8 @@ async def live_events() -> AsyncIterator[RunnerLiveEvent]:
     try:
         for event in live_snapshot():
             yield event
-        while True:
-            yield await q.get()
+        async for event in runner_stream.events(q):
+            yield event
     finally:
         runner_stream.unsubscribe(q)
 

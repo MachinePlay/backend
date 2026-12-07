@@ -27,6 +27,8 @@ class RunnerOut(BaseModel):
     last_seen_at: datetime | None = None
     # `telemetry` is the last live sample, present only while online.
     hardware: HardwareInfo | None = None
+    protocol: str | None = None
+    version: str | None = None
     telemetry: RunnerTelemetry | None = None
     games_played: int = 0
 

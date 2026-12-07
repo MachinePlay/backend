@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections import deque
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 from machineplay.schemas import UciLine
@@ -22,8 +23,9 @@ logger = logging.getLogger(__name__)
 
 
 class Broadcast[T]:
-    """Fan-out bus with a bounded queue per subscriber; a full queue drops the
-    event rather than blocking the publisher."""
+    """Fan-out bus with a bounded queue per subscriber. A subscriber that falls
+    that far behind is closed rather than block the publisher or miss an event:
+    its client reconnects to a fresh snapshot."""
 
     def __init__(self, label: str, maxsize: int) -> None:
         self._label = label
@@ -42,12 +44,22 @@ class Broadcast[T]:
             "%s subscriber removed, total=%d", self._label, len(self.subscribers)
         )
 
+    async def events(self, q: asyncio.Queue[T]) -> AsyncIterator[T]:
+        """`q`'s events, until it is closed."""
+        while True:
+            try:
+                yield await q.get()
+            except asyncio.QueueShutDown:
+                return
+
     def _publish(self, item: T) -> None:
-        for q in self.subscribers:
+        for q in list(self.subscribers):
             try:
                 q.put_nowait(item)
             except asyncio.QueueFull:
-                logger.warning("%s queue full, dropping event", self._label)
+                logger.warning("%s subscriber too slow, closing it", self._label)
+                self.subscribers.discard(q)
+                q.shutdown(immediate=True)
 
 
 class LiveGame(Broadcast[GameStreamEvent]):

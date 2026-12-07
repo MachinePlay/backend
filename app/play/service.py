@@ -67,8 +67,7 @@ async def event_stream(game_id: UUID) -> AsyncGenerator[PlayEvent]:
             yield UciLogEvent(lines=list(table.uci_lines))
         if table.info is not None:
             yield table.info
-        while True:
-            event = await q.get()
+        async for event in table.events(q):
             yield event
             if isinstance(event, PlayStateEvent) and event.game.status != "playing":
                 return

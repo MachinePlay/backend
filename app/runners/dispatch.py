@@ -77,7 +77,7 @@ async def schedule_game(
         )
         if not started:
             logger.info("game=%s ended while being scheduled, stopping it", doc.id)
-            runner.outbox.send(schemas.StopGame(game_id=doc.id))
+            runner.stop_game(doc.id)
             return
         doc.status = GameStatus.PLAYING
         if not connections.is_current(runner):

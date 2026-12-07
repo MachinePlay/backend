@@ -5,7 +5,7 @@ from uuid import uuid4
 import chess
 import pytest
 from bson import DBRef
-from machineplay.schemas import StartGame, StopGame
+from machineplay.schemas import AbortCode, GameAbort, StartGame, StopGame
 from pydantic import ValidationError
 
 from app import signals
@@ -23,7 +23,7 @@ from app.exceptions import (
 from app.fields import TimeControl
 from app.games import lifecycle, service as games
 from app.games.models import AbortReason, Game, GameStatus
-from app.runners import connections, dispatch
+from app.runners import connections, dispatch, session
 from app.runners.models import Runner
 from app.streaming import streams
 from app.streaming.schemas import GameEndEvent
@@ -645,10 +645,11 @@ async def test_cancel_aborts_live_and_pending_games() -> None:
             {"status": {"$in": [GameStatus.PLAYING, GameStatus.PENDING]}},
         ).count()
         assert alive == 0
-        assert conn.active_games == 0
         # The live game's runner was told to stop it.
         stop = conn.outbox.get_nowait()
         assert isinstance(stop, StopGame)
+        assert conn.game_ids() == []
+        assert conn.is_stopping(stop.game_id)
     finally:
         _cleanup(conn)
 
@@ -704,7 +705,7 @@ async def test_a_game_aborted_while_dispatched_is_stopped_not_played() -> None:
 
         assert isinstance(conn.outbox.get_nowait(), StartGame)
         assert isinstance(conn.outbox.get_nowait(), StopGame)
-        assert conn.active_games == 0
+        assert conn.is_stopping(doc.id)
         refreshed = await Game.get(doc.id)
         assert refreshed is not None
         assert refreshed.status == GameStatus.ABORTED
@@ -738,7 +739,7 @@ async def test_a_runner_leaving_during_scheduling_aborts_the_game(
         streams.game_registry.get_game(doc.id)
 
 
-async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:
+async def test_the_next_game_starts_once_the_runner_reports_the_stopped_one() -> None:
     user = await User(github_id=7, login="gina").insert()
     e1 = await _engine(user, "a")
     e2 = await _engine(user, "b")
@@ -763,6 +764,12 @@ async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:
         stop = conn.outbox.get_nowait()
         assert isinstance(stop, StopGame)
         assert stop.game_id == first.game_id
+        assert conn.outbox.empty()
+
+        await session.on_game_message(
+            conn, GameAbort(game_id=stop.game_id, code=AbortCode.STOPPED)
+        )
+        await signals.drain()
         assert isinstance(conn.outbox.get_nowait(), StartGame)
     finally:
         _cleanup(conn)

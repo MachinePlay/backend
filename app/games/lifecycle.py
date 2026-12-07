@@ -86,10 +86,10 @@ async def abort_game(game_id: UUID, reason: AbortReason) -> None:
     """Abort a playing game and have its runner, if online, kill the containers;
     a game that already ended keeps its result."""
     doc = await Game.get(game_id)
-    # Before `finish_game` frees the slot for the next game, and with no await
-    # until then, so the runner's answer can't end the game first.
+    # With no await before `finish_game`, so the runner's answer can't end the
+    # game first.
     if (conn := live.runner_of(game_id)) is not None:
-        conn.outbox.send(schemas.StopGame(game_id=game_id))
+        conn.stop_game(game_id)
     if doc is None or doc.status != GameStatus.PLAYING:
         await live.release(game_id)
         return

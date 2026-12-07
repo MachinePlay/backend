@@ -16,8 +16,8 @@ do about it. Read this before touching `app/streaming/`,
 - [9. Plan](#9-plan)
 - [10. Open questions](#10-open-questions)
 
-Sections 1–8 describe the code at backend `0e2b930`, runner `5bedc21`
-(2026-12-06), apart from bugs marked **fixed**. Section 9 is not built. Evidence is marked: **[ran]** reproduced on
+Sections 1–8 describe the code as of phase 0 (2026-12-08, runner 0.4.0). Section 9's
+phases 1 and 2 are not built. Evidence is marked: **[ran]** reproduced on
 a local stack, **[prod]** seen in the production journal, **[read]** from reading
 the code only, as is anything unmarked.
 
@@ -157,7 +157,7 @@ search or log line, so a game's first move is ply 0.
 
 | Direction | Message | Effect |
 | --- | --- | --- |
-| → backend | `hello` | first frame: runner id, hostname, `max_games`, hardware |
+| → backend | `hello` | first frame: protocol and package version, runner id, hostname, `max_games`, hardware |
 | → backend | `telemetry` | CPU/RAM every 2 s, never persisted |
 | → backend | `refuse_game` | the runner won't play a `start_game`; back to `PENDING`, no wake-up |
 | → backend | `snapshot` | replaces moves, evals, score, clocks |
@@ -169,8 +169,9 @@ search or log line, so a game's first move is ply 0.
 | → runner | `start_game` | both images by digest, base and increment in seconds, opening moves |
 | → runner | `stop_game` | cancel the game task, remove containers, answer `game_abort` `stopped` |
 
-A `game_end` or `game_abort` for a game the runner no longer holds is the answer to a
-`stop_game`: it wakes the runner's dispatch worker, since the runner has a slot free.
+A stopped game keeps its slot until the runner answers with its `game_end`, `game_abort`
+or `refuse_game` (or disconnects), since its containers outlive the abort; that answer
+frees the slot and wakes the runner's dispatch worker. Its other events are ignored.
 
 Browsers get the backend's own events (`app/streaming/schemas.py`), so the frontend can
 change them without a protocol change. The backend sends `game_start` itself when it
@@ -186,22 +187,35 @@ marks a game `PLAYING`. On the home stream: `game_start`, `snapshot`, `move` and
 - **Ordering:** one TCP stream and one receiver task per runner, so events of a game
   arrive and are handled in order. All of a runner's games share that receiver:
   a slow Mongo write delays the others.
-- **No version anywhere.** The backend cannot tell which runner release it talks to.
-  Runners up to 0.3.0 speak the earlier, `cmd`-discriminated protocol and can't talk to
-  this backend at all.
+- **Version:** `PROTOCOL` (`machineplay/schemas.py`), `MAJOR.MINOR`, versions `/ws`
+  and `/play/ws` together (P6). Both hellos carry it and the package version; the
+  backend stores them on `Runner` and shows them on its page. A hello below
+  `MIN_PROTOCOL` (`app/ws.py`), or without a version, is closed with `REFUSED` and
+  "upgrade machineplay" (P9), and the client exits with that reason. Runners up to
+  0.3.0 speak the earlier, `cmd`-discriminated protocol: they are refused, take it
+  for a drop and retry every ≤30 s.
+- **Contract tests:** `backend/tests/protocol/<version>.json` records every message each
+  released version sends and receives; `tests/test_protocol.py` checks that today's
+  schemas still parse each one and keep its every field. Record the new file before a
+  release that bumps `PROTOCOL`, and never edit a released one.
 
-`/play/ws` (human games, `app/play/`) is a separate socket. Its `Hello` carries an
-integer `protocol`; P6 replaces the integer.
+`/play/ws` (human games, `app/play/`) is a separate socket with the same hello rules.
 
 ### Backend → browser: SSE
 
 | Endpoint | First thing sent | Queue | Used by |
 | --- | --- | --- | --- |
-| `/stream/game/{id}` | `snapshot` from Mongo + UCI tail | 256 | game page |
+| `/stream/game/{id}` | `snapshot` from Mongo + UCI tail; off the bus, then `game_end` if it ended, and the stream closes | 256 | game page |
 | `/stream/live` | nothing: the page's own fetch is the snapshot. The tournament page polls every 3 s, Home doesn't | 512 | home, tournament page |
 | `/stream/runners` | every online runner | 256 | runner pages |
 
-FastAPI sends a keep-alive comment every 15 s, and turns off proxy buffering.
+FastAPI sends a keep-alive comment every 15 s, and turns off proxy buffering. A
+subscriber whose queue fills is closed rather than skipped (`Broadcast.events`).
+
+Every frontend stream goes through `openStream` (`frontend/src/stream.ts`): it reopens a
+source the browser closed for good (a 502) with backoff, and tells the page on every
+reopen, which refetches what a list stream can't replay. The game page also reopens when
+a `move` doesn't follow the last ply, and a snapshot resets its UCI log.
 
 **Snapshot, then tail.** `game_event_stream` subscribes *first*, then reads the
 snapshot, then skips queued moves the snapshot already contains (`ply <
@@ -271,7 +285,7 @@ Change these on purpose, not by accident.
 | D8 | Mongo `PENDING` games are the queue | survives everything; nothing to reconcile | – |
 | D9 | `finish_game` is the only way a playing game ends; `abort_pending` ends one that never started. Every status change is a `lifecycle.transition`, conditional on the status it leaves (P4) | one place for slots, persistence, wake-ups; two racing changes can't both apply | – |
 
-**Proposed**, needed by section 9:
+**Principles** for section 9. P4–P9 hold today; P1–P3 come with phase 1:
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -300,12 +314,12 @@ fan-out" (many processes) is the cheaper cut, with pub/sub between them and
 
 | Fault | Today | Verdict |
 | --- | --- | --- |
-| Game page loses network | EventSource reconnects, gets a snapshot; the UCI panel repeats up to 100 lines **[read]** | bug 13 |
-| Home loses network | Reconnects without a snapshot: a game that ended meanwhile shows as live until a reload or the next `game_start` **[read]** | bug 12 |
+| Game page loses network | EventSource reconnects, gets a snapshot and the UCI tail afresh | fixed (bug 13) |
+| Home loses network | Reconnects and refetches its list | fixed (bug 12) |
 | Page opened on a pending game | Says "Waiting for a slot" and refetches until the game starts | fixed (bug 14) |
-| Backend restarts | Reconnect gets 502 from nginx if it lands inside the gap; EventSource then closes **for good** (HTML spec). Prod gap: 1–2 s, 5–7 s with a migration **[prod]**; Chrome retries after ~3 s | bug 6 |
-| …and lands after the gap | Game isn't on the bus, so the viewer is told `game_end`, status `ended`, no result, even if it is pending or playing **[ran]** | bug 5 |
-| Slow viewer | Queue full, move dropped, board wrong until reload **[read]** | bug 7 |
+| Backend restarts | systemd holds the socket, so a reconnect waits instead of getting nginx's 502. During a migration the socket is stopped too: a 502 closes EventSource for good (HTML spec), and `openStream` opens a new one **[ran]** | fixed (bug 6) |
+| …and lands after the gap | Game isn't on the bus: a snapshot from Mongo, then its real end **[ran]** | fixed (bug 5) |
+| Slow viewer | Queue full: the stream closes, the browser reconnects to a snapshot | fixed (bug 7) |
 | Frontend deploy | Restarts `machineplay-web`, but SSE goes straight to the API, so live pages are unaffected **[read]** | fine |
 
 ### Between backend and runner
@@ -333,7 +347,7 @@ sequenceDiagram
 | Drop just as a game ends | The result dies in the runner's queue and the game is replayed or aborted **[read]** | bug 1 |
 | Newer runner sends an unknown message | Logged and skipped | fixed (bug 2) |
 | Newer backend sends an unknown command | Logged and skipped | fixed (bug 2) |
-| Runner older than the protocol | Unknown *fields* are silently ignored **[ran]** | bug 3 |
+| Runner older than `MIN_PROTOCOL` | Refused with "upgrade machineplay"; it exits **[ran]** | fixed (P9) |
 | Reconnect before the old session is cleaned up | Cleanup and new dispatch interleave **[ran]**. Safe today because the per-session game list is private, but nothing enforces it | P1 must |
 | Two processes with one `RUNNER_ID` | The second hides the first; when it leaves, the runner shows offline with a socket open **[read]** | rare |
 | nginx reload / restart | Reload keeps sockets, restart drops volunteers (the official runner bypasses nginx) | bug 1 |
@@ -349,7 +363,7 @@ sequenceDiagram
 | Retried game, same id → same container names | New `docker run` can collide with the old `docker rm -f`. The window was ~0.3 s, not hit in 4 tries **[ran]** | bug 8 |
 | Laptop suspends | Socket dies, games aborted. The clocks would probably have survived (monotonic time stops too) | bug 1 |
 | Docker down, pull fails | Aborted: `image_pull_failed` / `runner_error` | fine |
-| Over capacity | `refuse_game`: back to `PENDING`, dispatched again when the runner reports a stopped game's end | bug 15 |
+| Over capacity | `refuse_game`: back to `PENDING`, dispatched again on the runner's next freed slot. Only if backend and runner disagree on its slots | fine |
 | Game task crashes | Aborted: `runner_error`, `runner error: …` | fine |
 | A runner that dies on every game | Retried forever **[read]** | bug 11 |
 
@@ -361,7 +375,7 @@ sequenceDiagram
 | Hang, flag fall | Loses on time; a wall-clock limit backs it up | fine |
 | Illegal move | Loses; the runner leaves it off the board | fine |
 | Output flood | Throttled and capped on the runner | fine |
-| Cancel a game | Aborted at once; the runner's late events are ignored, but its slot is reused too early **[read]** | bug 15 |
+| Cancel a game | Aborted at once; the runner's late events are ignored, and its slot is reused once the runner reports the containers gone **[ran]** | fixed (bug 15) |
 | Cancel a tournament during a dispatch | The game is stopped right after its `StartGame` | fixed (bug 16) |
 | Cancel exactly as it ends | The first ending applies; the second is dropped and wakes nothing | fixed (bug 4) |
 | Runner drops during scheduling | Aborted; a tournament game is requeued on reconnect | fixed (bug 9) |
@@ -375,17 +389,17 @@ sequenceDiagram
 | 2 | One unknown message ended the session (backend) or the process (runner). Runners up to 0.3.0 still do it, but can't talk to this backend anyway | **fixed** (P5) |
 | 3 | A runner up to 0.2.0 ignored `StartGame.opening` and played from the initial position, while the backend recorded the dealt opening | **fixed**: its `intro` isn't a `hello`, so it is refused with "upgrade machineplay" |
 | 4 | `finish_game` isn't conditional: two endings both apply, and a cancelled game can keep a rating change | **fixed** (P4) |
-| 5 | `/stream/game` for a game that isn't on the bus yields `GameEndEvent(result, pgn)`: status defaults to `ended`, no reason, and the final moves never arrive. Also hit when a game ends between the page's fetch and opening the stream | phase 0 |
-| 6 | EventSource never recovers from a 502 | phase 0: socket activation + a reconnect wrapper |
-| 7 | A full subscriber queue drops moves (`Broadcast._publish`); the client doesn't notice the gap | phase 0: close the stream instead |
+| 5 | `/stream/game` for a game that isn't on the bus yielded `GameEndEvent(result, pgn)`: status `ended`, no reason, no final moves | **fixed**: snapshot, then its real end |
+| 6 | EventSource never recovers from a 502 | **fixed**: socket activation + `openStream` |
+| 7 | A full subscriber queue dropped moves (`Broadcast._publish`) unnoticed | **fixed**: the stream closes instead |
 | 8 | A retry reuses the id: a viewer who joins before the new `snapshot` keeps the old board and skips the new moves **[ran]**, `pgn`/`moves` aren't reset, container names collide | phase 1 (P3) |
 | 9 | Games stuck in `PLAYING`: Mongo failure in cleanup. (A drop during `schedule_game` is **fixed**: it re-checks `is_current` after its update; a crash before scheduling too, as the runner's worker serves every `PENDING` game) | the phase 1 reaper |
 | 10 | A killed runner leaves orphans, and nothing sweeps on start | phase 1 sweep |
 | 11 | Retries are unlimited | phase 1: cap, count on the retry link |
-| 12 | The list streams (Home, tournament, runners) don't catch up after a reconnect; Home's game list has nothing else refreshing it, and the runners page misses a runner going offline (the snapshot lists only online ones) | phase 0 |
-| 13 | The backend resends its UCI buffer on reconnect and `useGame` appends it to what is already shown | phase 0 |
+| 12 | The list streams (Home, tournament, runners) didn't catch up after a reconnect | **fixed**: they refetch on every reopen |
+| 13 | The backend resends its UCI buffer on reconnect and `useGame` appended it to what was already shown | **fixed**: a snapshot clears it |
 | 14 | A pending game's page never goes live: `useGame` streams only a `playing` game and fetches once | **fixed**: it refetches a pending game |
-| 15 | Aborting a game frees its slot in the backend at once, but on the runner only when its containers are gone. The `StartGame` sent in between is refused; the game goes back to `PENDING` and is sent again once the stopped game's `game_abort` arrives. Until then each refusal frees the slot for the next pending game, which is refused too | phase 0: hold the slot until the runner's `game_abort` |
+| 15 | Aborting a game freed its slot in the backend at once, but on the runner only when its containers were gone, so the next `StartGame` was refused | **fixed**: the slot is held until the runner reports the game's end |
 | 16 | A dispatch that read a game as `PENDING` before it was aborted still sends `StartGame`. The game keeps a slot, plays to the end, and `finish_game` turns it from `aborted` to `ended` **[ran, forced]** | **fixed** (P4) |
 
 ## 8. Deploying today
@@ -393,7 +407,7 @@ sequenceDiagram
 | Command | Live games |
 | --- | --- |
 | `frontend: just deploy` | untouched |
-| `backend: just deploy` | **all games on all runners** restart or are lost. The official runner is *not* restarted: it keeps old code against a new backend |
+| `backend: just deploy` | **all games on all runners** restart or are lost; pages and runners wait out the restart on the socket. The official runner is *not* restarted: it keeps old code against a new backend |
 | `machineplay: just deploy` | restarts the official runner, then the backend, so the same |
 | PyPI release | nothing, until a volunteer upgrades |
 | `malganis: just deploy` | nothing, unless nginx, Mongo or Docker restarts |
@@ -431,36 +445,36 @@ Do this first: it is what lets the protocol change later.
 
 - [x] Both `/ws` receivers: on `ValidationError`, log and continue (P5).
 - [x] Timeout on the runner's intro and on play's `Hello` (`app/ws.py`).
-- [ ] `PROTOCOL = "1.0"` in `machineplay`, one for both sockets (P6). `hello`
+- [x] `PROTOCOL = "1.0"` in `machineplay`, one for both sockets (P6). `hello`
       and `Hello` send it with the package version; play's integer goes. Store both
       on `Runner`, show them on its page.
-- [ ] `MIN_PROTOCOL` in the backend, shared by both sockets (P9). The runner exits on
+- [x] `MIN_PROTOCOL` in the backend, shared by both sockets (P9). The runner exits on
       `REFUSED` with its reason, as `machineplay play` does. A runner up to 0.3.0
       takes any close for a drop and retries every ≤30 s; harmless, and only ours
       exist.
-- [ ] Publish as runner 0.4.0 (0.3.0 only added `machineplay play`).
-- [ ] Contract tests: check in JSON of every message each released protocol version
+- [x] Publish as runner 0.4.0 (0.3.0 only added `machineplay play`).
+- [x] Contract tests: check in JSON of every message each released protocol version
       sends and receives; tests assert today's schemas still parse it. This is what
       stops a well-meant refactor from breaking volunteers.
 - [x] `finish_game` updates `where status in (PENDING, PLAYING)` and wakes nothing if
       nothing matched (P4). `schedule_game` re-checks `is_current` after its update and
       aborts the game if the runner is gone; if the game was aborted meanwhile, it frees
       the slot and sends `StopGame`.
-- [ ] A stopped game keeps its slot until the runner reports its end or disconnects.
+- [x] A stopped game keeps its slot until the runner reports its end or disconnects.
       Needs the conditional `finish_game`, which makes that late end harmless.
 - [x] Rating and dispatch run off the receiver: a game end only wakes a worker
       (`app/signals.py`), one for ratings and one per online runner for dispatch. The
       dispatch worker rates before completing a tournament, which must not read
       `COMPLETED` before its last game is rated. Tests wait for them with `drain()`.
-- [ ] `/stream/game` off the bus: send the snapshot, then `game_end` only if it
+- [x] `/stream/game` off the bus: send the snapshot, then `game_end` only if it
       really ended, with status and reason.
-- [ ] Slow viewer: close its stream; EventSource comes back to a snapshot.
-- [ ] Frontend: one `EventSource` wrapper that recreates a CLOSED source with backoff,
+- [x] Slow viewer: close its stream; EventSource comes back to a snapshot.
+- [x] Frontend: one `EventSource` wrapper that recreates a CLOSED source with backoff,
       and checks that each `move.ply` follows. It replaces five copies of open, parse and
       close, and invalidates the page's query on every `onopen` after the first.
-- [ ] Frontend: clear `uciLines` and `nextSeq` on a `snapshot`.
+- [x] Frontend: clear `uciLines` and `nextSeq` on a `snapshot`.
 - [x] Frontend: refetch a `pending` game every few seconds.
-- [ ] systemd socket activation for the backend: `machineplay.socket` holds `:8888` and
+- [x] systemd socket activation for the backend: `machineplay.socket` holds `:8888` and
       uvicorn gets `--fd 3`. Requests made during a restart wait instead of failing.
       Tried locally through `uv run`: a request made during a 4 s boot waited and got
       200 **[ran]**. Runners connect on their first attempt too.
@@ -584,8 +598,6 @@ machine off.
 
 ## 10. Open questions
 
-1. Phase 1 order: resume needs a runner release. Wait until 0.4.0 is out, or put resume
-   *in* 0.4.0 so volunteers upgrade once?
-2. Single games aren't retried. After phase 1 they are lost only when the runner itself
+1. Single games aren't retried. After phase 1 they are lost only when the runner itself
    dies. Leave it?
-3. A runner offline for an hour with a rated game: abort, or keep waiting?
+2. A runner offline for an hour with a rated game: abort, or keep waiting?

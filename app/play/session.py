@@ -10,13 +10,9 @@ from app.play import service as play
 
 logger = logging.getLogger(__name__)
 
-MIN_PROTOCOL = 1
-
 
 async def host_session(ws: WebSocket) -> None:
-    opened = await app_ws.accept(
-        ws, protocol.Hello, lambda hello: hello.protocol >= MIN_PROTOCOL
-    )
+    opened = await app_ws.accept(ws, protocol.Hello)
     if opened is None:
         return
     user, hello = opened

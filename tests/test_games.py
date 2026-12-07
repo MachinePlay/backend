@@ -13,7 +13,7 @@ from app.fields import TimeControl
 from app.games import service as games
 from app.games.models import Game, GameStatus, Score
 from app.main import app
-from app.runners import connections, dispatch
+from app.runners import connections, dispatch, session
 from app.runners.models import Runner
 from app.streaming import streams
 from app.streaming.schemas import GameEndEvent
@@ -263,11 +263,19 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
             assert doc is not None
             assert doc.status == GameStatus.ABORTED
             assert doc.reason == "cancelled"
-            # Slot freed and the runner was told to kill the game.
-            assert conn.active_games == 0
+            # The runner was told to kill the game, whose slot it holds until
+            # the containers are gone.
             stop = conn.outbox.get_nowait()
             assert isinstance(stop, ws_schemas.StopGame)
             assert str(stop.game_id) == game_id
+            assert conn.active_games == 1
+            await session.on_game_message(
+                conn,
+                ws_schemas.GameAbort(
+                    game_id=stop.game_id, code=ws_schemas.AbortCode.STOPPED
+                ),
+            )
+            assert conn.active_games == 0
 
             # Cancelling a game that already ended is a conflict.
             resp = await client.post(f"/game/{game_id}/cancel", headers=headers)

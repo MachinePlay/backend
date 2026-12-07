@@ -15,8 +15,11 @@ class Runner(UUIDDocument):
     # Seeded from the runner's hostname on first connect; owner-editable after.
     name: str
     description: str = ""
-    # Last reported in the runner's Introduction; shown while it is offline.
+    # Last reported in the runner's hello; shown while it is offline.
     max_games: int = 0
     hardware: HardwareInfo | None = None
+    protocol: str | None = None
+    # The machineplay package's.
+    version: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
     last_seen_at: datetime | None = None

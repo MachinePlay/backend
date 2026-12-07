@@ -1,12 +1,9 @@
 import asyncio
 from uuid import UUID, uuid4
 
-from fastapi import WebSocketDisconnect
 from httpx import ASGITransport, AsyncClient
 from machineplay import schemas as ws_schemas
-from machineplay.play_protocol import REFUSED
-from machineplay.schemas import HardwareInfo
-from starlette.datastructures import URL
+from machineplay.schemas import PROTOCOL, REFUSED, HardwareInfo
 
 from app import signals
 from app.auth.tokens import mint_token
@@ -26,6 +23,7 @@ from app.streaming.schemas import (
 )
 from app.users.models import User
 from tests import factories
+from tests.fakes import FakeWS
 
 _HW = HardwareInfo(
     cpu_model="Test CPU",
@@ -33,6 +31,19 @@ _HW = HardwareInfo(
     cpu_logical_cores=16,
     ram_total_bytes=32 * 1024**3,
 )
+
+
+def _hello(
+    runner_id: UUID, name: str = "box", max_games: int = 4, hardware: HardwareInfo = _HW
+) -> ws_schemas.Hello:
+    return ws_schemas.Hello(
+        protocol=PROTOCOL,
+        version="0.4.0",
+        runner_id=runner_id,
+        name=name,
+        max_games=max_games,
+        hardware=hardware,
+    )
 
 
 def _client() -> AsyncClient:
@@ -162,12 +173,15 @@ async def test_upsert_on_connect_creates_then_is_idempotent() -> None:
     owner = await User(github_id=6, login="frank").insert()
     runner_id = uuid4()
 
-    created = await runners.upsert_on_connect(owner, runner_id, "franks-host", 8, _HW)
+    created = await runners.upsert_on_connect(
+        owner, _hello(runner_id, "franks-host", 8)
+    )
     assert created is not None
     assert created.owner_login == "frank"
     assert created.name == "franks-host"
     assert created.description == ""
     assert created.hardware == _HW
+    assert (created.protocol, created.version) == (PROTOCOL, "0.4.0")
     first_seen = created.last_seen_at
     assert first_seen is not None
 
@@ -179,7 +193,9 @@ async def test_upsert_on_connect_creates_then_is_idempotent() -> None:
     # Reconnecting keeps owner-managed fields and only refreshes liveness/capacity
     # and runner-reported hardware.
     new_hw = _HW.model_copy(update={"cpu_model": "Upgraded CPU"})
-    again = await runners.upsert_on_connect(owner, runner_id, "franks-host", 16, new_hw)
+    again = await runners.upsert_on_connect(
+        owner, _hello(runner_id, "franks-host", 16, new_hw)
+    )
     assert again is not None
     assert again.name == "renamed"
     assert again.description == "desc"
@@ -194,46 +210,11 @@ async def test_upsert_rejects_owner_mismatch() -> None:
     intruder = await User(github_id=8, login="mallory").insert()
     runner_id = uuid4()
 
-    assert await runners.upsert_on_connect(owner, runner_id, "host", 4, _HW) is not None
+    assert await runners.upsert_on_connect(owner, _hello(runner_id)) is not None
     # A different user claiming the same id is refused.
-    assert await runners.upsert_on_connect(intruder, runner_id, "host", 4, _HW) is None
+    assert await runners.upsert_on_connect(intruder, _hello(runner_id)) is None
     doc = await Runner.get(runner_id)
     assert doc is not None and doc.owner_login == "grace"
-
-
-class _FakeWS:
-    """Minimal WebSocket double: hands back queued client messages in order,
-    then raises WebSocketDisconnect (as Starlette does) to end the session,
-    or with `hold` waits for the server to close it."""
-
-    url = URL("ws://test/ws")
-
-    def __init__(
-        self, messages: list[str], authorization: str, *, hold: bool = False
-    ) -> None:
-        self._messages = list(messages)
-        self.headers = {"Authorization": authorization}
-        self.sent: list[str] = []
-        self.closed: tuple[int, str | None] | None = None
-        self._hold = hold
-        self._closed = asyncio.Event()
-
-    async def accept(self) -> None:
-        pass
-
-    async def receive_text(self) -> str:
-        if self._messages:
-            return self._messages.pop(0)
-        if self._hold:
-            await self._closed.wait()
-        raise WebSocketDisconnect(code=1006)
-
-    async def send_text(self, data: str) -> None:
-        self.sent.append(data)
-
-    async def close(self, code: int = 1000, reason: str | None = None) -> None:
-        self.closed = (code, reason)
-        self._closed.set()
 
 
 async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
@@ -241,13 +222,11 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
     token = await mint_token(owner)
     runner_id = uuid4()
 
-    intro = ws_schemas.Hello(
-        runner_id=runner_id, name="heidi-box", max_games=4, hardware=_HW
-    )
+    intro = _hello(runner_id, "heidi-box", 4)
     telemetry = ws_schemas.Telemetry(
         cpu_percent=42.5, ram_used_bytes=8 * 1024**3, ram_percent=25.0
     )
-    ws = _FakeWS(
+    ws = FakeWS(
         [intro.model_dump_json(), telemetry.model_dump_json()],
         f"Bearer {token}",
     )
@@ -284,7 +263,18 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
 
 async def test_runner_ws_refuses_a_malformed_intro() -> None:
     owner = await User(github_id=33, login="kim").insert()
-    ws = _FakeWS(['{"cmd": "from_the_future"}'], f"Bearer {await mint_token(owner)}")
+    ws = FakeWS(['{"cmd": "from_the_future"}'], f"Bearer {await mint_token(owner)}")
+
+    await session.runner_session(ws)  # type: ignore[arg-type]
+
+    assert ws.closed is not None and ws.closed[0] == REFUSED
+    assert await Runner.find_all().count() == 0
+
+
+async def test_runner_ws_refuses_an_old_protocol() -> None:
+    owner = await User(github_id=36, login="nia").insert()
+    old = _hello(uuid4()).model_copy(update={"protocol": "0.9"})
+    ws = FakeWS([old.model_dump_json()], f"Bearer {await mint_token(owner)}")
 
     await session.runner_session(ws)  # type: ignore[arg-type]
 
@@ -295,10 +285,8 @@ async def test_runner_ws_refuses_a_malformed_intro() -> None:
 async def test_closing_the_outbox_closes_the_runner_socket() -> None:
     owner = await User(github_id=34, login="lee").insert()
     runner_id = uuid4()
-    intro = ws_schemas.Hello(
-        runner_id=runner_id, name="lee-box", max_games=1, hardware=_HW
-    )
-    ws = _FakeWS(
+    intro = _hello(runner_id, "lee-box", 1)
+    ws = FakeWS(
         [intro.model_dump_json()], f"Bearer {await mint_token(owner)}", hold=True
     )
 
@@ -327,11 +315,9 @@ async def test_runner_ws_ignores_events_for_foreign_games() -> None:
     # The game is live, but scheduled on some *other* runner.
     streams.game_registry.register_game(game.id, uuid4())
 
-    intro = ws_schemas.Hello(
-        runner_id=uuid4(), name="ivan-box", max_games=4, hardware=_HW
-    )
+    intro = _hello(uuid4(), "ivan-box", 4)
     foreign_end = ws_schemas.GameEnd(game_id=game.id, result="1-0", pgn="fake")
-    ws = _FakeWS(
+    ws = FakeWS(
         [intro.model_dump_json(), foreign_end.model_dump_json()], f"Bearer {token}"
     )
     try:
@@ -471,9 +457,9 @@ async def test_runner_detail_lists_playing_and_finished_games() -> None:
 async def test_runner_ws_skips_unknown_messages() -> None:
     owner = await User(github_id=35, login="max").insert()
     runner_id = uuid4()
-    hello = ws_schemas.Hello(runner_id=runner_id, name="m", max_games=1, hardware=_HW)
+    hello = _hello(runner_id, "m", 1)
     telemetry = ws_schemas.Telemetry(cpu_percent=1.0, ram_used_bytes=1, ram_percent=1.0)
-    ws = _FakeWS(
+    ws = FakeWS(
         [
             hello.model_dump_json(),
             '{"type": "from_the_future"}',
@@ -575,11 +561,8 @@ def test_every_abort_code_is_an_abort_reason() -> None:
     assert {c.value for c in ws_schemas.AbortCode} <= {r.value for r in AbortReason}
 
 
-async def test_a_refused_game_goes_back_to_pending_until_the_runner_frees_a_slot() -> (
-    None
-):
+async def test_a_refused_game_goes_back_to_pending_and_wakes_nothing() -> None:
     owner = await User(github_id=38, login="pat").insert()
-    stopped = await _playing_game(owner)
     refused = await _playing_game(owner)
     conn = connections.mark_online(uuid4(), max_games=1)
     live.go_live(refused, conn)
@@ -591,16 +574,53 @@ async def test_a_refused_game_goes_back_to_pending_until_the_runner_frees_a_slot
         await signals.drain()
         assert conn.active_games == 0
         assert passes == []
-
-        # The answer to the StopGame that left the runner busy.
-        await session.on_game_message(
-            conn,
-            ws_schemas.GameAbort(game_id=stopped.id, code=ws_schemas.AbortCode.STOPPED),
-        )
-        await signals.drain()
-        assert len(passes) == 1
     finally:
         connections.mark_offline(conn)
 
     doc = await Game.get(refused.id)
     assert doc is not None and doc.status == GameStatus.PENDING
+
+
+async def test_a_stopped_game_holds_its_slot_until_the_runner_reports_it() -> None:
+    owner = await User(github_id=39, login="quinn").insert()
+    game = await _playing_game(owner)
+    conn = connections.mark_online(uuid4(), max_games=1)
+    live.go_live(game, conn)
+    passes = await _passes(conn.runner_id)
+    try:
+        await lifecycle.abort_game(game.id, AbortReason.CANCELLED)
+        await signals.drain()
+        assert isinstance(conn.outbox.get_nowait(), ws_schemas.StopGame)
+        assert conn.is_full()
+        assert conn.game_ids() == []
+
+        # A late move of the stopped game changes nothing.
+        await session.on_game_message(
+            conn,
+            ws_schemas.Move(
+                game_id=game.id,
+                ply=0,
+                uci="e2e4",
+                san="e4",
+                fen="x",
+                white_clock=1.0,
+                black_clock=1.0,
+            ),
+        )
+        assert conn.is_full()
+
+        passes.clear()
+        await session.on_game_message(
+            conn,
+            ws_schemas.GameAbort(game_id=game.id, code=ws_schemas.AbortCode.STOPPED),
+        )
+        await signals.drain()
+        assert conn.active_games == 0
+        assert len(passes) == 1
+    finally:
+        connections.mark_offline(conn)
+
+    doc = await Game.get(game.id)
+    assert doc is not None
+    assert (doc.status, doc.abort_reason) == (GameStatus.ABORTED, AbortReason.CANCELLED)
+    assert doc.moves == []

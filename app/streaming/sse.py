@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from uuid import UUID
 
 from app.exceptions import NotFoundError
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.streaming.schemas import (
     GameEndEvent,
     GameStartEvent,
@@ -27,11 +27,18 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[GameStreamEvent]:
     try:
         game = game_registry.get_game(game_id)
     except NotFoundError:
-        # Not live anymore: a finished game gets a single end event, not a 404.
+        # Not on the bus: what Mongo has, and its end if it ended. A game that
+        # hasn't started ends the stream too; the client polls it.
         doc = await Game.get(game_id)
         if doc is None:
             raise
-        yield GameEndEvent(result=doc.result, pgn=doc.pgn)
+        yield snapshot_event(doc)
+        if doc.uci_tail:
+            yield UciLogEvent(lines=doc.uci_tail)
+        if doc.status in (GameStatus.ENDED, GameStatus.ABORTED):
+            yield GameEndEvent(
+                result=doc.result, pgn=doc.pgn, status=doc.status, reason=doc.reason
+            )
         return
 
     q = game.subscribe()
@@ -46,8 +53,7 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[GameStreamEvent]:
         if game.uci_lines:
             yield UciLogEvent(lines=list(game.uci_lines))
 
-        while True:
-            event = await q.get()
+        async for event in game.events(q):
             match event:
                 case GameStartEvent() if snapshot_ply >= 0:
                     continue
@@ -68,8 +74,7 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[GameStreamEvent]:
 async def live_event_stream() -> AsyncIterator[LiveStreamEvent]:
     q = live_stream.subscribe()
     try:
-        while True:
-            game_id, event = await q.get()
+        async for game_id, event in live_stream.events(q):
             yield LiveStreamEvent(game_id=game_id, event=event)
     finally:
         live_stream.unsubscribe(q)

@@ -4,7 +4,6 @@ import logging
 
 from fastapi import WebSocket
 from machineplay import schemas
-from machineplay.play_protocol import REFUSED
 
 from app import signals, ws as app_ws
 from app.exceptions import NotFoundError
@@ -31,20 +30,19 @@ async def runner_session(ws: WebSocket) -> None:
     if opened is None:
         return
     user, hello = opened
-    doc = await runners.upsert_on_connect(
-        user, hello.runner_id, hello.name, hello.max_games, hello.hardware
-    )
+    doc = await runners.upsert_on_connect(user, hello)
     if doc is None:
-        await ws.close(REFUSED, "this runner id belongs to another account")
+        await ws.close(schemas.REFUSED, "this runner id belongs to another account")
         return
 
     runner = connections.mark_online(hello.runner_id, hello.max_games)
     logger.info(
-        "runner connected id=%s name=%s owner=%s max_games=%d",
+        "runner connected id=%s name=%s owner=%s max_games=%d machineplay=%s",
         hello.runner_id,
         doc.name,
         user.login,
         hello.max_games,
+        hello.version,
     )
 
     async def receive(text: str) -> bool:
@@ -80,17 +78,20 @@ async def on_game_message(
     runner: RunnerConnection, message: schemas.GameMessage
 ) -> None:
     game_id = message.game_id
-    if not runner.is_playing(game_id):
-        if isinstance(message, schemas.GameEnd | schemas.GameAbort):
-            # Usually the answer to a StopGame: the runner has a slot free now.
+    if runner.is_stopping(game_id):
+        if isinstance(
+            message, schemas.RefuseGame | schemas.GameEnd | schemas.GameAbort
+        ):
+            runner.untrack_game(game_id)
             signals.runner_due(runner.runner_id)
-        else:
-            logger.warning(
-                "runner=%s sent %s for game=%s it doesn't play",
-                runner.runner_id,
-                message.type,
-                game_id,
-            )
+        return
+    if not runner.is_playing(game_id):
+        logger.warning(
+            "runner=%s sent %s for game=%s it doesn't play",
+            runner.runner_id,
+            message.type,
+            game_id,
+        )
         return
 
     match message:

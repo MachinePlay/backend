@@ -11,10 +11,11 @@ from typing import Any
 from uuid import UUID
 
 from beanie import Link
-from machineplay.schemas import GameEndEvent, GameStatus
+from machineplay.schemas import GameStatus
 from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
+from app import signals
 from app.documents import ref_id, utcnow
 from app.engines.models import EngineVersion
 from app.fields import TimeControl
@@ -146,6 +147,7 @@ async def _rate_unrated() -> int:
     return len(rows)
 
 
-async def on_game_finished(game_id: UUID, event: GameEndEvent) -> None:
-    if event.status == GameStatus.ENDED:
-        await rate_unrated()
+def start_worker() -> signals.Worker:
+    """Its first pass is the backfill: games that ended while no backend was
+    rating them."""
+    return signals.start(signals.RATINGS, rate_unrated)

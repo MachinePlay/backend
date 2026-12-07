@@ -1,5 +1,5 @@
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import WebSocketDisconnect
 from httpx import ASGITransport, AsyncClient
@@ -8,6 +8,7 @@ from machineplay.play_protocol import REFUSED
 from machineplay.schemas import HardwareInfo
 from starlette.datastructures import URL
 
+from app import signals
 from app.auth.tokens import mint_token
 from app.engines.models import Engine
 from app.games import lifecycle, live
@@ -334,25 +335,32 @@ async def test_runner_ws_ignores_events_for_foreign_games() -> None:
         streams.game_registry.unregister(game.id)
 
 
-async def test_finish_game_persists_frees_slot_and_notifies_hooks() -> None:
+async def _passes(runner_id: UUID) -> list[None]:
+    """Counts a fake dispatch worker's passes after its first."""
+    passes: list[None] = []
+
+    async def work() -> None:
+        passes.append(None)
+
+    signals.start(runner_id, work)
+    await signals.drain()
+    passes.clear()
+    return passes
+
+
+async def test_finish_game_persists_frees_slot_and_wakes_the_runner() -> None:
     owner = await User(github_id=32, login="judy").insert()
     game = await _playing_game(owner)
     conn = connections.mark_online(uuid4(), max_games=2)
     live.go_live(game, conn)
-
-    seen: list[tuple[object, str | None]] = []
-
-    async def hook(game_id: object, event: ws_schemas.GameEndEvent) -> None:
-        seen.append((game_id, event.reason))
-
-    lifecycle.on_game_finished(hook)
+    passes = await _passes(conn.runner_id)
     try:
         await lifecycle.finish_game(
             game.id,
             ws_schemas.GameEndEvent(result="0-1", pgn="1. e4 0-1", reason="checkmate"),
         )
+        await signals.drain()
     finally:
-        lifecycle._game_finished_hooks.remove(hook)
         connections.mark_offline(conn)
 
     refreshed = await Game.get(game.id)
@@ -363,7 +371,7 @@ async def test_finish_game_persists_frees_slot_and_notifies_hooks() -> None:
     assert refreshed.pgn == "1. e4 0-1"
     assert refreshed.ended_at is not None
     assert conn.active_games == 0  # slot freed
-    assert seen == [(game.id, "checkmate")]
+    assert len(passes) == 1
 
 
 async def test_release_hands_the_home_feed_spot_to_another_live_game() -> None:
@@ -398,33 +406,35 @@ async def test_release_hands_the_home_feed_spot_to_another_live_game() -> None:
         connections.mark_offline(conn)
 
 
-async def test_only_the_first_ending_applies_and_runs_hooks() -> None:
+async def test_only_the_first_ending_applies_and_wakes_the_runner() -> None:
     owner = await User(github_id=33, login="kim").insert()
     game = await _playing_game(owner)
-    seen: list[str | None] = []
-
-    async def hook(game_id: object, event: ws_schemas.GameEndEvent) -> None:
-        seen.append(event.reason)
-
-    lifecycle.on_game_finished(hook)
+    conn = connections.mark_online(uuid4(), max_games=2)
+    live.go_live(game, conn)
+    passes = await _passes(conn.runner_id)
     try:
         await lifecycle.finish_game(
             game.id, ws_schemas.GameEndEvent(result="1-0", reason="checkmate")
         )
+        await signals.drain()
+        # Live again, so a second ending that applied would wake the runner.
+        live.go_live(game, conn)
         await lifecycle.finish_game(
             game.id,
             ws_schemas.GameEndEvent(
                 result="*", status=ws_schemas.GameStatus.ABORTED, reason="cancelled"
             ),
         )
+        await signals.drain()
     finally:
-        lifecycle._game_finished_hooks.remove(hook)
+        await live.release(game.id)
+        connections.mark_offline(conn)
 
     refreshed = await Game.get(game.id)
     assert refreshed is not None
     assert refreshed.status == ws_schemas.GameStatus.ENDED
     assert (refreshed.result, refreshed.reason) == ("1-0", "checkmate")
-    assert seen == ["checkmate"]
+    assert len(passes) == 1
 
 
 async def test_runner_detail_lists_playing_and_finished_games() -> None:

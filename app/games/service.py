@@ -151,9 +151,8 @@ async def schedule_game(
             return
         doc.status = GameStatus.PLAYING
         if not connections.is_current(runner):
-            # Its cleanup ran during the transition and saw a PENDING game. No
-            # hooks: the caller may hold the dispatch lock, and a reconnect
-            # requeues.
+            # Its cleanup ran during the transition and saw a PENDING game.
+            # Nothing to rate, and a reconnect requeues it.
             await lifecycle.transition(
                 Game.id == doc.id,
                 from_=GameStatus.PLAYING,

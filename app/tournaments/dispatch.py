@@ -1,17 +1,22 @@
-import asyncio
+"""One worker per online runner fills its free slots from its running
+tournaments. It starts with the runner's session and wakes when a game on the
+runner ends or a tournament is created there."""
+
 import logging
 from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
 from beanie.operators import In
-from machineplay.schemas import GameEndEvent, GameStatus
+from machineplay.schemas import GameStatus
 
+from app import signals
 from app.documents import ref_field, utcnow
 from app.engines.models import EngineVersion
 from app.exceptions import RunnerUnavailableError
 from app.games import lifecycle, service as games
 from app.games.models import Game
+from app.ratings import service as ratings
 from app.runners import connections
 from app.runners.connections import RunnerConnection
 from app.tournaments.models import Tournament, TournamentStatus
@@ -23,13 +28,9 @@ logger = logging.getLogger(__name__)
 RETRYABLE_REASONS = ["runner disconnected", "backend restarted"]
 
 
-# So a request-time and a hook-time dispatch can't both claim one PENDING game.
-_dispatch_lock = asyncio.Lock()
-
-
 async def _requeue(*games_filter: Mapping[str, Any] | bool) -> None:
-    """Conditional on the abort, so a late call can't reset a game that a
-    reconnect already dispatched again."""
+    """Conditional on the abort, so it can't reset a game that was dispatched
+    again."""
     await lifecycle.transition(
         *games_filter,
         In(Game.reason, RETRYABLE_REASONS),
@@ -84,25 +85,30 @@ async def _dispatch_pending(conn: RunnerConnection, tour: Tournament) -> None:
                 return
 
 
-async def dispatch_runner(runner_id: UUID) -> None:
-    """Fill a runner's free slots from its running tournaments, oldest first,
-    and complete any that have nothing left."""
-    async with _dispatch_lock:
-        conn = connections.find_online(runner_id)
-        if conn is None:
-            return  # resumes on reconnect
-        tours = (
-            await Tournament.find(
-                ref_field(Tournament.runner) == runner_id,
-                Tournament.status == TournamentStatus.RUNNING,
-            )
-            .sort("+created_at")
-            .to_list()
+def start_worker(conn: RunnerConnection) -> signals.Worker:
+    return signals.start(conn.runner_id, lambda: _serve(conn))
+
+
+async def _serve(conn: RunnerConnection) -> None:
+    """Retry infrastructure aborts, fill free slots from running tournaments,
+    oldest first, and complete any that have nothing left."""
+    if not connections.is_current(conn):
+        return
+    tours = (
+        await Tournament.find(
+            ref_field(Tournament.runner) == conn.runner_id,
+            Tournament.status == TournamentStatus.RUNNING,
         )
-        for tour in tours:
-            if not conn.is_full():
-                await _dispatch_pending(conn, tour)
-            await _maybe_complete(tour)
+        .sort("+created_at")
+        .to_list()
+    )
+    if not tours:
+        return
+    await _requeue(In(ref_field(Game.tournament), [tour.id for tour in tours]))
+    for tour in tours:
+        if not conn.is_full():
+            await _dispatch_pending(conn, tour)
+        await _maybe_complete(tour)
 
 
 async def _maybe_complete(tour: Tournament) -> None:
@@ -111,34 +117,9 @@ async def _maybe_complete(tour: Tournament) -> None:
         {"status": {"$in": [GameStatus.PENDING, GameStatus.PLAYING]}},
     ).count()
     if remaining == 0:
+        # The page stops polling once it reads COMPLETED, so rate first.
+        await ratings.rate_unrated()
         tour.status = TournamentStatus.COMPLETED
         tour.ended_at = utcnow()
         await tour.save()
         logger.info("tournament=%s completed", tour.id)
-
-
-async def on_game_finished(game_id: UUID, event: GameEndEvent) -> None:
-    doc = await Game.get(game_id)
-    if doc is None:
-        return
-    if doc.tournament_id is not None:
-        tour = await Tournament.get(doc.tournament_id)
-        if (
-            tour is not None
-            and tour.status == TournamentStatus.RUNNING
-            and event.status == GameStatus.ABORTED
-            and event.reason in RETRYABLE_REASONS
-        ):
-            await _requeue(Game.id == game_id)
-    if doc.runner_id is not None:
-        await dispatch_runner(doc.runner_id)
-
-
-async def on_runner_connected(runner_id: UUID) -> None:
-    tours = await Tournament.find(
-        ref_field(Tournament.runner) == runner_id,
-        Tournament.status == TournamentStatus.RUNNING,
-    ).to_list()
-    for tour in tours:
-        await _requeue(ref_field(Game.tournament) == tour.id)
-    await dispatch_runner(runner_id)

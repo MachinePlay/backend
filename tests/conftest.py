@@ -5,9 +5,9 @@ import pytest
 from pymongo import AsyncMongoClient
 from testcontainers.mongodb import MongoDbContainer
 
-from app import db
+from app import db, signals
 from app.books import service as books
-from app.main import register_hooks
+from app.ratings import service as ratings
 
 TEST_DB = "machineplay_test"
 
@@ -30,11 +30,6 @@ async def mongo_client(
         await client.close()
 
 
-@pytest.fixture(scope="session", autouse=True)
-def hooks() -> None:
-    register_hooks()
-
-
 @pytest.fixture(autouse=True)
 async def clean_db(mongo_client: AsyncMongoClient[dict[str, Any]]) -> None:
     database = mongo_client[TEST_DB]
@@ -42,6 +37,16 @@ async def clean_db(mongo_client: AsyncMongoClient[dict[str, Any]]) -> None:
         await database[name].delete_many({})
     # Books are shipped data; reseed them as startup does.
     await books.seed()
+
+
+@pytest.fixture(autouse=True)
+async def ratings_worker(clean_db: None) -> AsyncIterator[signals.Worker]:
+    """Started as startup does; also stops the runner workers a test started."""
+    worker = ratings.start_worker()
+    try:
+        yield worker
+    finally:
+        await signals.stop_all()
 
 
 @pytest.fixture

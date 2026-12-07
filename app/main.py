@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import db, errors
+from app import db, errors, signals
 from app.auth.router import router as auth_router
 from app.books import service as books
 from app.books.router import router as books_router
@@ -20,11 +20,9 @@ from app.ratings import service as ratings
 from app.ratings.router import router as ratings_router
 from app.registry import service as registry
 from app.registry.router import router as registry_router
-from app.runners import connections
 from app.runners.router import router as runners_router
 from app.seo.router import router as seo_router
 from app.streaming.router import router as streaming_router
-from app.tournaments import dispatch
 from app.tournaments.router import router as tournaments_router
 from app.users.router import router as users_router
 
@@ -35,30 +33,21 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def register_hooks() -> None:
-    lifecycle.on_game_finished(ratings.on_game_finished)
-    lifecycle.on_game_finished(dispatch.on_game_finished)
-    connections.on_runner_connected(dispatch.on_runner_connected)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     # A bad key should fail the deploy, not the first `docker push`. Dev runs an
     # open registry with no key.
     if settings.cookie_secure:
         registry.signer()
-    register_hooks()
     client = await db.connect()
     await books.seed()
     await lifecycle.abort_orphan_games()
-    # Also the backfill: games that ended while no backend was rating them.
-    rated = await ratings.rate_unrated()
-    if rated:
-        logger.info("rated %d game(s) on startup", rated)
+    ratings.start_worker()
     try:
         yield
     finally:
         logger.info("lifespan shutdown")
+        await signals.stop_all()
         await client.close()
 
 

@@ -1,8 +1,16 @@
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from machineplay.schemas import GameEndEvent
+
+from app import signals
 from app.engines.models import Engine, EngineVersion
+from app.games import lifecycle
 from app.games.models import Game
+from app.tournaments import service as tournaments
+from app.tournaments.models import Tournament
+from app.tournaments.schemas import TournamentCreateRequest
+from app.users.models import User
 
 
 def game(white: Engine, black: Engine | None = None, /, **fields: Any) -> Game:
@@ -20,3 +28,16 @@ def game(white: Engine, black: Engine | None = None, /, **fields: Any) -> Game:
         "creator": white.owner,
     }
     return Game(white=white, black=black, **(defaults | fields))
+
+
+async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tournament:
+    """Created, and dispatched by the runner's worker."""
+    tour = await tournaments.create_tournament(user, payload)
+    await signals.drain()
+    return tour
+
+
+async def finish_game(game_id: UUID, event: GameEndEvent) -> None:
+    """Finished, and the workers it woke done."""
+    await lifecycle.finish_game(game_id, event)
+    await signals.drain()

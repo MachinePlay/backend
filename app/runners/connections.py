@@ -1,7 +1,6 @@
 """Live runner connections, in memory. "Online" means present in ``_online``."""
 
-import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from uuid import UUID
 
 from machineplay import schemas
@@ -10,8 +9,6 @@ from app.exceptions import RunnerUnavailableError
 from app.runners.schemas import RunnerLiveEvent
 from app.streaming.streams import Broadcast
 from app.ws import Outbox
-
-logger = logging.getLogger(__name__)
 
 
 class RunnerStream(Broadcast[RunnerLiveEvent]):
@@ -116,23 +113,6 @@ def get_online(runner_id: UUID) -> RunnerConnection:
 
 def find_online(runner_id: UUID) -> RunnerConnection | None:
     return _online.get(runner_id)
-
-
-# Lets tournaments resume pending pairings when their runner reconnects.
-RunnerConnectedHook = Callable[[UUID], Awaitable[None]]
-_connected_hooks: list[RunnerConnectedHook] = []
-
-
-def on_runner_connected(hook: RunnerConnectedHook) -> None:
-    _connected_hooks.append(hook)
-
-
-async def notify_connected(runner_id: UUID) -> None:
-    for hook in _connected_hooks:
-        try:
-            await hook(runner_id)
-        except Exception:
-            logger.exception("runner-connected hook failed for runner=%s", runner_id)
 
 
 def is_current(conn: RunnerConnection) -> bool:

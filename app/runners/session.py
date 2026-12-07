@@ -11,6 +11,7 @@ from app.exceptions import NotFoundError
 from app.games.lifecycle import abort_game, finish_game, persist_event
 from app.runners import connections, service as runners
 from app.streaming.streams import game_registry, live_stream
+from app.tournaments import dispatch
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +64,8 @@ async def runner_session(ws: WebSocket) -> None:
             case schemas.Introduction():
                 logger.warning("unexpected duplicate intro from runner")
 
+    dispatcher = dispatch.start_worker(runner)
     try:
-        # Tournaments enqueue their pending pairings; serve sends them.
-        await connections.notify_connected(intro.runner_id)
         await app_ws.serve(
             ws, runner.outbox, schemas.client_adapter.validate_json, handle
         )
@@ -74,6 +74,7 @@ async def runner_session(ws: WebSocket) -> None:
         # Offline first, so nothing new is scheduled onto it. A runner that
         # already reconnected stays online.
         connections.mark_offline(runner)
+        await dispatcher.stop()
         for game_id in runner.game_ids():
             await abort_game(game_id, reason="runner disconnected")
         await runners.touch_last_seen(intro.runner_id)

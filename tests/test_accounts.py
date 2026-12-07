@@ -12,13 +12,12 @@ from app.config import settings
 from app.documents import ref_field
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
-from app.games import lifecycle
 from app.games.models import Game
 from app.main import app
 from app.runners import connections
 from app.runners.models import Runner
 from app.streaming import streams
-from app.tournaments import service as tournaments
+from app.tournaments import dispatch
 from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
 from app.users.deletion import DELETED_LOGIN, REASON
@@ -67,7 +66,9 @@ async def _online_runner(
         name="box",
         max_games=max_games,
     ).insert()
-    return connections.mark_online(doc.id, max_games=max_games)
+    conn = connections.mark_online(doc.id, max_games=max_games)
+    dispatch.start_worker(conn)
+    return conn
 
 
 def _cleanup(conn: connections.RunnerConnection) -> None:
@@ -79,7 +80,7 @@ def _cleanup(conn: connections.RunnerConnection) -> None:
 async def _tournament(
     creator: User, conn: connections.RunnerConnection, *entrants: Engine
 ) -> Tournament:
-    return await tournaments.create_tournament(
+    return await factories.create_tournament(
         creator,
         TournamentCreateRequest(
             name="cup",
@@ -157,7 +158,7 @@ async def test_delete_account_keeps_played_history(
             ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert played is not None
-        await lifecycle.finish_game(
+        await factories.finish_game(
             played.id,
             GameEndEvent(
                 result="1-0", pgn="1. e4 1-0", status=GameStatus.ENDED, reason="normal"

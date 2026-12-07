@@ -8,6 +8,7 @@ from bson import DBRef
 from machineplay.schemas import GameEndEvent, GameStatus, StartGame, StopGame
 from pydantic import ValidationError
 
+from app import signals
 from app.books import service as books
 from app.books.models import Book
 from app.documents import ref_field, ref_id, utcnow
@@ -35,6 +36,7 @@ from app.tournaments import (
 from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
 from app.users.models import User
+from tests import factories
 
 
 def test_round_robin_order_covers_every_pair_both_colors() -> None:
@@ -111,7 +113,9 @@ async def _online_runner(user: User, max_games: int) -> connections.RunnerConnec
         name="box",
         max_games=max_games,
     ).insert()
-    return connections.mark_online(doc.id, max_games=max_games)
+    conn = connections.mark_online(doc.id, max_games=max_games)
+    dispatch.start_worker(conn)
+    return conn
 
 
 def _cleanup(conn: connections.RunnerConnection) -> None:
@@ -125,7 +129,7 @@ async def test_create_round_robin_dispatches_up_to_capacity() -> None:
     engines = [await _engine(user, n) for n in ("a", "b", "c")]
     conn = await _online_runner(user, max_games=2)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="cup",
@@ -162,7 +166,7 @@ async def test_create_rejects_offline_runner() -> None:
     user = await User(github_id=2, login="bob").insert()
     engines = [await _engine(user, n) for n in ("a", "b")]
     with pytest.raises(Exception) as exc:
-        await tournaments.create_tournament(
+        await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="cup",
@@ -183,7 +187,7 @@ async def test_gauntlet_requires_head_among_participants() -> None:
     conn = await _online_runner(user, max_games=1)
     try:
         with pytest.raises(ValidationError):
-            await tournaments.create_tournament(
+            await factories.create_tournament(
                 user,
                 TournamentCreateRequest(
                     name="g",
@@ -202,7 +206,7 @@ async def test_gauntlet_head_stored_by_version() -> None:
     engines = [await _engine(user, n) for n in ("a", "b", "c")]
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="g",
@@ -236,7 +240,7 @@ async def test_same_engine_two_versions_are_distinct_participants() -> None:
     conn = await _online_runner(user, max_games=2)
     try:
         # The same engine enters twice, at v1 and v2 — a valid 2-player event.
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="selfplay",
@@ -267,7 +271,7 @@ async def test_rejects_exact_duplicate_participant() -> None:
     conn = await _online_runner(user, max_games=2)
     try:
         with pytest.raises(InvalidError):
-            await tournaments.create_tournament(
+            await factories.create_tournament(
                 user,
                 TournamentCreateRequest(
                     name="dup",
@@ -298,7 +302,7 @@ async def test_create_snapshots_chosen_version() -> None:
     ).insert()
     conn = await _online_runner(user, max_games=2)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="pinned",
@@ -329,7 +333,7 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="duel",
@@ -347,7 +351,7 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
         assert first is not None
 
         # Finishing it should free the slot and dispatch the pending game.
-        await lifecycle.finish_game(
+        await factories.finish_game(
             first.id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
         )
         assert conn.active_games == 1
@@ -365,7 +369,7 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
             ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
         )
         assert second is not None
-        await lifecycle.finish_game(
+        await factories.finish_game(
             second.id, GameEndEvent(result="0-1", status=GameStatus.ENDED)
         )
         refreshed = await Tournament.get(tour.id)
@@ -383,7 +387,7 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
     runner_id = conn.runner_id
     conn2: connections.RunnerConnection | None = None
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="flaky",
@@ -398,10 +402,9 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
         )
         assert playing is not None
 
-        # Simulate a disconnect: the runner goes offline, then its in-flight
-        # game is aborted (as the WS session does on disconnect).
+        # As the WS session does on disconnect: offline, then abort its games.
         connections.mark_offline(conn)
-        await lifecycle.finish_game(
+        await factories.finish_game(
             playing.id,
             GameEndEvent(
                 result="*",
@@ -409,18 +412,15 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
                 reason="runner disconnected",
             ),
         )
-        # Paused: the game is re-queued PENDING, not dispatched (runner offline),
-        # and nothing is counted — the tournament is still running.
-        paused = await Game.get(playing.id)
-        assert paused is not None
-        assert paused.status == GameStatus.PENDING
+        # Paused: nothing is counted, and the tournament is still running.
         refreshed = await Tournament.get(tour.id)
         assert refreshed is not None
         assert refreshed.status == TournamentStatus.RUNNING
 
-        # The runner reconnects: the connect hook resumes dispatch.
+        # The runner reconnects: its new worker retries the game.
         conn2 = connections.mark_online(runner_id, max_games=1)
-        await connections.notify_connected(runner_id)
+        dispatch.start_worker(conn2)
+        await signals.drain()
         resumed = await Game.get(playing.id)
         assert resumed is not None
         assert resumed.status == GameStatus.PLAYING
@@ -429,12 +429,12 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
         _cleanup(conn2 if conn2 is not None else conn)
 
 
-async def test_late_requeue_leaves_a_redispatched_game_alone() -> None:
+async def test_requeue_leaves_a_playing_game_alone() -> None:
     user = await User(github_id=6, login="frank").insert()
     a, b = [await _engine(user, n) for n in ("a", "b")]
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="late",
@@ -446,13 +446,12 @@ async def test_late_requeue_leaves_a_redispatched_game_alone() -> None:
         )
         (game_id,) = conn.game_ids()
 
-        # The old session's hook, arriving after the game is playing again.
-        await dispatch.on_game_finished(
-            game_id,
-            GameEndEvent(
-                result="*", status=GameStatus.ABORTED, reason="runner disconnected"
-            ),
+        # Even with a retryable reason, only an aborted game is requeued.
+        await Game.find_one(Game.id == game_id).update(
+            {"$set": {"reason": "runner disconnected"}}
         )
+        signals.runner_due(conn.runner_id)
+        await signals.drain()
         game = await Game.find_one(ref_field(Game.tournament) == tour.id)
         assert game is not None
         assert game.status == GameStatus.PLAYING
@@ -469,7 +468,7 @@ async def test_version_deleted_during_a_restart_aborts_only_its_games(
     conn = await _online_runner(user, max_games=3)
     conn2: connections.RunnerConnection | None = None
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="restart",
@@ -479,15 +478,16 @@ async def test_version_deleted_during_a_restart_aborts_only_its_games(
                 runner_id=conn.runner_id,
             ),
         )
-        # A restart aborts games without running hooks, so nothing is PENDING
-        # and the delete is allowed.
+        # A restart aborts games, and no worker requeues them until the runner
+        # reconnects, so nothing is PENDING and the delete is allowed.
         _cleanup(conn)
         await lifecycle.abort_orphan_games()
         version = await engines.resolve_version(c, None)
         await engines.delete_version(user, c, version.id)
 
         conn2 = connections.mark_online(conn.runner_id, max_games=3)
-        await connections.notify_connected(conn.runner_id)
+        dispatch.start_worker(conn2)
+        await signals.drain()
 
         docs = await Game.find(ref_field(Game.tournament) == tour.id).to_list()
         assert len(docs) == 3
@@ -508,7 +508,7 @@ async def test_standings_score_and_order() -> None:
     e2 = await _engine(user, "loser")
     conn = await _online_runner(user, max_games=2)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="score",
@@ -526,10 +526,10 @@ async def test_standings_score_and_order() -> None:
         )
         assert games_docs[0].white_id == e1.id
         # e1 wins both: white win in game0, black win (e1 is black) in game1.
-        await lifecycle.finish_game(
+        await factories.finish_game(
             games_docs[0].id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
         )
-        await lifecycle.finish_game(
+        await factories.finish_game(
             games_docs[1].id, GameEndEvent(result="0-1", status=GameStatus.ENDED)
         )
 
@@ -552,7 +552,7 @@ async def test_cancel_aborts_live_and_pending_games() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="stop",
@@ -590,7 +590,7 @@ async def test_abort_pending_leaves_a_dispatched_game_alone() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="t",
@@ -673,7 +673,7 @@ async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     try:
-        await tournaments.create_tournament(
+        await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="t",
@@ -687,6 +687,7 @@ async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:
         assert isinstance(first, StartGame)
 
         await lifecycle.abort_game(first.game_id, reason="cancelled")
+        await signals.drain()
 
         stop = conn.outbox.get_nowait()
         assert isinstance(stop, StopGame)
@@ -703,7 +704,7 @@ async def test_cancel_forbidden_for_non_creator() -> None:
     e2 = await _engine(owner, "b")
     conn = await _online_runner(owner, max_games=2)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             owner,
             TournamentCreateRequest(
                 name="mine",
@@ -733,7 +734,7 @@ async def test_deleting_an_entered_version_keeps_tournament_history(
     a, b = [await _engine(user, n) for n in ("a", "b")]
     conn = await _online_runner(user, max_games=2)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="cup",
@@ -792,7 +793,7 @@ async def test_rejects_more_games_than_the_tournament_cap() -> None:
         # 6 pairings * 400 games = 2400, over the 2000 cap — even though no
         # single pairing plays an outrageous number.
         with pytest.raises(ValidationError) as exc:
-            await tournaments.create_tournament(
+            await factories.create_tournament(
                 user,
                 TournamentCreateRequest(
                     name="too big",
@@ -819,7 +820,7 @@ async def test_allows_a_long_head_to_head_match() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="match",
@@ -859,7 +860,7 @@ async def test_detail_carries_live_boards_not_the_whole_schedule() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=2)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="live",
@@ -884,7 +885,7 @@ async def test_games_page_is_ordered_filtered_and_bounded() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="paged",
@@ -929,7 +930,7 @@ async def test_finished_pairings_list_newest_first() -> None:
     e2 = await _engine(user, "b")
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="results",
@@ -965,7 +966,7 @@ async def test_tournament_deals_paired_openings_by_default() -> None:
     engines = [await _engine(user, n) for n in ("a", "b")]
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="booked",
@@ -999,7 +1000,7 @@ async def test_tournament_without_a_book_starts_from_the_initial_position() -> N
     engines = [await _engine(user, n) for n in ("a", "b")]
     conn = await _online_runner(user, max_games=1)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             user,
             TournamentCreateRequest(
                 name="bare",
@@ -1023,7 +1024,7 @@ async def test_create_rejects_unknown_book() -> None:
     conn = await _online_runner(user, max_games=1)
     try:
         with pytest.raises(InvalidError):
-            await tournaments.create_tournament(
+            await factories.create_tournament(
                 user,
                 TournamentCreateRequest(
                     name="oops",

@@ -1,14 +1,14 @@
 """Tournaments: pairing schedules played as ordinary single games on one runner.
 
-All pairings are inserted as PENDING games up front and dispatched as runner
-slots free up, driven by two hooks: a finished game fills its slot (re-queueing
-infrastructure aborts), and a reconnecting runner resumes its tournaments.
+All pairings are inserted as PENDING games up front, and the runner's dispatch
+worker (`dispatch.py`) plays them as slots free up.
 """
 
 import logging
 import random
 from uuid import UUID
 
+from app import signals
 from app.books import service as books
 from app.documents import ref_field, ref_id, utcnow
 from app.engines import service as engines
@@ -19,7 +19,6 @@ from app.games.models import Game
 from app.runners import connections
 from app.runners.models import Runner
 from app.tournaments import queries as tournament_queries
-from app.tournaments.dispatch import dispatch_runner
 from app.tournaments.models import (
     Tournament,
     TournamentFormat,
@@ -121,7 +120,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
         user.login,
         runner.runner_id,
     )
-    await dispatch_runner(runner.runner_id)
+    signals.runner_due(runner.runner_id)
     return tour
 
 
@@ -138,7 +137,7 @@ async def cancel_tournament(user: User, tournament_id: UUID) -> None:
 
 async def abort_tournament(tour: Tournament, reason: str) -> None:
     """`cancel_tournament` without the permission check."""
-    # First, so game-finished hooks don't re-dispatch it.
+    # First, so the dispatch worker leaves its games alone.
     tour.status = TournamentStatus.ABORTED
     tour.ended_at = utcnow()
     await tour.save()

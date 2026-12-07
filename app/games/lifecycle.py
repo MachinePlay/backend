@@ -1,7 +1,7 @@
 """Game status changes, and persisting stream events."""
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -9,20 +9,13 @@ from beanie.operators import In
 from machineplay import schemas
 from machineplay.schemas import GameStatus
 
+from app import signals
 from app.documents import utcnow
 from app.games import live
 from app.games.models import Game, latest_score, score_at
 from app.streaming.streams import live_stream
 
 logger = logging.getLogger(__name__)
-
-# Lets tournaments advance when a game ends.
-GameFinishedHook = Callable[[UUID, schemas.GameEndEvent], Awaitable[None]]
-_game_finished_hooks: list[GameFinishedHook] = []
-
-
-def on_game_finished(hook: GameFinishedHook) -> None:
-    _game_finished_hooks.append(hook)
 
 
 async def transition(
@@ -44,7 +37,7 @@ async def transition(
 
 async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
     """Single terminal path, runner-reported or server-side, for a playing game.
-    Only the first ending applies, and only it runs the hooks."""
+    Only the first ending applies, and only it wakes the workers."""
     game = await live.release(game_id)
     fields: dict[str, object] = {
         "result": event.result,
@@ -66,22 +59,20 @@ async def finish_game(game_id: UUID, event: schemas.GameEndEvent) -> None:
     if not ended:
         logger.info("game=%s already ended, dropping its %s", game_id, event.status)
         return
+    if event.status == GameStatus.ENDED:
+        signals.ratings_due()
     if game is not None:
         game.broadcast(event)
+        signals.runner_due(game.runner_id)
     live_stream.broadcast(game_id, event)
-    for hook in _game_finished_hooks:
-        try:
-            await hook(game_id, event)
-        except Exception:
-            logger.exception("game-finished hook failed for game=%s", game_id)
 
 
 async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
     """Abort a playing game and have its runner, if online, kill the containers;
     a game that already ended keeps its result."""
     doc = await Game.get(game_id)
-    # Before `finish_game` dispatches the next game, and with no await until it
-    # releases this one, so the runner's answer can't end the game first.
+    # Before `finish_game` frees the slot for the next game, and with no await
+    # until then, so the runner's answer can't end the game first.
     if (conn := live.runner_of(game_id)) is not None:
         conn.outbox.send(schemas.StopGame(game_id=game_id))
     if doc is None or doc.status != GameStatus.PLAYING:

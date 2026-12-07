@@ -5,12 +5,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from machineplay.schemas import GameEndEvent, GameStatus
 
+from app import signals
 from app.auth.tokens import mint_token
 from app.documents import ref_field, ref_id
 from app.engines import queries as engine_queries
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
-from app.games import lifecycle
 from app.games.models import Game
 from app.main import app
 from app.ratings import glicko2, service as ratings
@@ -18,10 +18,14 @@ from app.ratings.models import Rating, RatingCategory
 from app.runners import connections
 from app.runners.models import Runner
 from app.streaming import streams
-from app.tournaments import queries as tournament_queries, service as tournaments
-from app.tournaments.models import Tournament, TournamentFormat
+from app.tournaments import (
+    dispatch,
+    queries as tournament_queries,
+)
+from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
 from app.users.models import User
+from tests import factories
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -271,7 +275,9 @@ async def _online_runner(user: User) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(), owner=user, owner_login=user.login, name="box", max_games=1
     ).insert()
-    return connections.mark_online(doc.id, max_games=1)
+    conn = connections.mark_online(doc.id, max_games=1)
+    dispatch.start_worker(conn)
+    return conn
 
 
 @pytest.mark.parametrize("rated", [True, False])
@@ -280,7 +286,7 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
     b = await _version(alice, "b")
     conn = await _online_runner(alice)
     try:
-        tour = await tournaments.create_tournament(
+        tour = await factories.create_tournament(
             alice,
             TournamentCreateRequest(
                 name="duel",
@@ -297,7 +303,7 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
         )
         game = await Game.find_one(ref_field(Game.tournament) == tour.id)
         assert game is not None and game.rated == rated
-        await lifecycle.finish_game(
+        await factories.finish_game(
             game.id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
         )
 
@@ -316,4 +322,39 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
     finally:
         for game_id in conn.game_ids():
             streams.game_registry.unregister(game_id)
+        connections.mark_offline(conn)
+
+
+async def test_a_tournament_completes_after_its_last_game_is_rated(
+    alice: User, ratings_worker: signals.Worker
+) -> None:
+    await ratings_worker.stop()
+    a = await _version(alice, "a")
+    b = await _version(alice, "b")
+    conn = await _online_runner(alice)
+    try:
+        tour = await factories.create_tournament(
+            alice,
+            TournamentCreateRequest(
+                name="last",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=[
+                    TournamentEntry(engine_id=ref_id(a.engine)),
+                    TournamentEntry(engine_id=ref_id(b.engine)),
+                ],
+                games_per_pairing=1,
+                runner_id=conn.runner_id,
+            ),
+        )
+        [game_id] = conn.game_ids()
+        await factories.finish_game(
+            game_id, GameEndEvent(result="1-0", status=GameStatus.ENDED)
+        )
+
+        refreshed = await Tournament.get(tour.id)
+        assert refreshed is not None
+        assert refreshed.status == TournamentStatus.COMPLETED
+        game = await Game.get(game_id)
+        assert game is not None and game.rated_at is not None
+    finally:
         connections.mark_offline(conn)

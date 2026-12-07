@@ -145,7 +145,7 @@ sequenceDiagram
     R-->>B: GameEnd
     B->>M: status, result, PGN, UCI tail
     B-->>U: GameEnd
-    B->>B: hooks: rate, dispatch the next pairing
+    B->>B: wake the workers: rate, dispatch the next pairing
 ```
 
 ### Runner ↔ backend: one WebSocket, `/ws`
@@ -179,7 +179,7 @@ frames, discriminated on `cmd`, and on `type` inside a game event.
   Even a 5 s outage can end in a long wait: 12.2 s after one deploy **[prod]**.
 - **Ordering:** one TCP stream and one receiver task per runner, so events of a game
   arrive and are handled in order. All of a runner's games share that receiver:
-  a slow Mongo write or end-of-game hook delays the others.
+  a slow Mongo write delays the others.
 - **No version anywhere.** The backend cannot tell which runner release it talks to.
 
 `/play/ws` (human games, `app/play/`) is a separate socket. Its `Hello` carries an
@@ -229,11 +229,15 @@ to life under the same id (bugs 4 and 8).
 - A **single game** goes straight to a runner with a free slot or fails with 503.
   There is no queue and no retry.
 - A **tournament** inserts every pairing as `PENDING` up front, pinned to one runner.
-  Those documents *are* the queue. `dispatch_runner` fills free slots, oldest
-  tournament first, in `tournament_seq` order. It runs when a tournament is
-  created, when any game ends and when a runner connects.
+  Those documents *are* the queue. The runner's dispatch worker, which starts and
+  stops with its session, fills free slots, oldest tournament first, in
+  `tournament_seq` order. It runs when the runner connects, and a tournament's
+  creation or the end of any game on the runner wakes it (`app/signals.py`).
 - **Retries:** games aborted with `runner disconnected` or `backend restarted` go back
-  to `PENDING`, without a limit. Engine faults stay `ABORTED`.
+  to `PENDING` on the worker's next pass, which for a runner that left is its
+  reconnect, without a limit. Engine faults stay `ABORTED`.
+- **Ratings** have one global worker, woken by every result. A tournament's last
+  pass rates before marking it `COMPLETED`, since its page stops polling then.
 - **Capacity** is `RunnerConnection._game_ids`. `schedule_game` checks and reserves with
   no `await` between, so two schedulers can't oversubscribe a runner.
 - The runner maps a slot to a CPU core; both engines of a game share it.
@@ -256,7 +260,7 @@ Change these on purpose, not by accident.
 | D6 | fastchess keeps the clocks, on the runner | network latency can't affect a result | – |
 | D7 | Tournaments are pinned to one runner | equal hardware for every game | – |
 | D8 | Mongo `PENDING` games are the queue | survives everything; nothing to reconcile | – |
-| D9 | `finish_game` is the only way a playing game ends; `abort_pending` ends one that never started. Every status change is a `lifecycle.transition`, conditional on the status it leaves (P4) | one place for slots, persistence, hooks; two racing changes can't both apply | – |
+| D9 | `finish_game` is the only way a playing game ends; `abort_pending` ends one that never started. Every status change is a `lifecycle.transition`, conditional on the status it leaves (P4) | one place for slots, persistence, wake-ups; two racing changes can't both apply | – |
 
 **Proposed**, needed by section 9:
 
@@ -265,7 +269,7 @@ Change these on purpose, not by accident.
 | P1 | **A game outlives its socket.** Disconnecting is not an event in the game | the network isn't in the game loop, so dropping a game because of it is self-inflicted |
 | P2 | **Level-triggered, not edge-triggered.** On every connect the runner says what it *has*, the backend says what it *wants*, and they converge | lost commands repair themselves, so neither side needs a durable command queue |
 | P3 | **A game id is one play, never reused.** A retry is a new `Game` | removes stale-event, stale-board and container-name problems without touching the protocol |
-| P4 | **Every state change is conditional** on the state it leaves (`PLAYING → …`) | two endings race, one wins, hooks run once |
+| P4 | **Every state change is conditional** on the state it leaves (`PLAYING → …`) | two endings race, one wins, workers wake once |
 | P5 | **Unknown messages are logged and skipped**, both sides | otherwise no message can ever be added |
 | P6 | **One protocol version, `MAJOR.MINOR`, for `/ws` and `/play/ws`**, apart from the package version. MINOR: a new message, command or optional field. MAJOR: anything removed, renamed or changed in meaning. The first change after a release bumps it on `main`; later ones until the next release share it | one package ships both clients, so one number; the package version moves for reasons the wire doesn't care about |
 | P7 | **The wire protocol is the exception to "backward compatibility is worth nothing".** The backend supports only the current major until a volunteer runner exists, then the current and previous | it is the only API whose clients we can't redeploy |
@@ -274,8 +278,8 @@ Change these on purpose, not by accident.
 
 **When Redis?** Only when one process isn't enough, and the box comes first: the
 official runner's engines and the backend share one core today. Two processes would
-break `_online`, the command queues, `game_registry`, `_dispatch_lock`, the ratings
-lock and all three buses. Of those, only the buses are what Redis pub/sub is for.
+break `_online`, the command queues, `game_registry`, the workers and their
+wake-ups, the ratings lock and all three buses. Of those, only the buses are what Redis pub/sub is for.
 Runner sockets need affinity (the process holding the socket) and the locks need
 Mongo leases. Splitting "runner gateway + scheduler" (one process) from "SSE
 fan-out" (many processes) is the cheaper cut, with pub/sub between them and
@@ -350,7 +354,7 @@ sequenceDiagram
 | Output flood | Throttled and capped on the runner | fine |
 | Cancel a game | Aborted at once; the runner's late events are ignored, but its slot is reused too early **[read]** | bug 15 |
 | Cancel a tournament during a dispatch | The game is stopped right after its `StartGame` | fixed (bug 16) |
-| Cancel exactly as it ends | The first ending applies; the second is dropped with its hooks | fixed (bug 4) |
+| Cancel exactly as it ends | The first ending applies; the second is dropped and wakes nothing | fixed (bug 4) |
 | Runner drops during scheduling | Aborted; a tournament game is requeued on reconnect | fixed (bug 9) |
 | Backend dies between inserting and scheduling a single game | `PENDING` forever **[ran]** | bug 9 |
 
@@ -430,16 +434,16 @@ Do this first: it is what lets the protocol change later.
 - [ ] Contract tests: check in JSON of every message each released protocol version
       sends and receives; tests assert today's schemas still parse it. This is what
       stops a well-meant refactor from breaking volunteers.
-- [x] `finish_game` updates `where status in (PENDING, PLAYING)` and skips hooks if
+- [x] `finish_game` updates `where status in (PENDING, PLAYING)` and wakes nothing if
       nothing matched (P4). `schedule_game` re-checks `is_current` after its update and
       aborts the game if the runner is gone; if the game was aborted meanwhile, it frees
       the slot and sends `StopGame`.
 - [ ] A stopped game keeps its slot until the runner reports its end or disconnects.
       Needs the conditional `finish_game`, which makes that late end harmless.
-- [ ] Run the end-of-game hooks off the receiver, after the conditional `finish_game`: a
-      game end only wakes a worker, one for ratings (stays global) and one per runner for
-      dispatch. A tournament must not read `COMPLETED` before its last game is rated: its
-      page stops polling then. Tests need a way to wait for the workers.
+- [x] Rating and dispatch run off the receiver: a game end only wakes a worker
+      (`app/signals.py`), one for ratings and one per online runner for dispatch. The
+      dispatch worker rates before completing a tournament, which must not read
+      `COMPLETED` before its last game is rated. Tests wait for them with `drain()`.
 - [ ] `/stream/game` off the bus: send the snapshot, then `game_end` only if it
       really ended, with status and reason.
 - [ ] Slow viewer: close its stream; EventSource comes back to a snapshot.
@@ -492,7 +496,7 @@ Backend:
 
 - [ ] Startup puts `PLAYING` games back on the bus in place of `abort_orphan_games`.
 - [ ] Disconnect marks the runner offline and leaves its games alone.
-- [ ] Reconcile before `notify_connected`, so dispatch sees true capacity.
+- [ ] Reconcile before the dispatch worker starts, so it sees true capacity.
 - [ ] One session per runner: a new connection closes the old one and *waits for its
       receiver to finish* before adopting, or both could write to a game.
 - [ ] Reaper, every 30 s: abort `PLAYING` games whose runner has been offline longer than

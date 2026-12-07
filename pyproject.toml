@@ -8,7 +8,7 @@ requires-python = ">=3.13.13"
 dependencies = [
     "fastapi[standard]>=0.136.1",
     "beanie>=2.1.0",
-    "chess>=1.11.2",
+    "chess>=2",
     "machineplay",
     "pydantic-settings>=2.14.0",
     "itsdangerous>=2.2.0",

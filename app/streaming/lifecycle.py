@@ -51,7 +51,7 @@ async def abort_game(game_id: UUID, reason: str = "aborted") -> None:
     # untracks this one, so the runner's answer can't end the game first.
     conn = connections.find_by_game(game_id)
     if conn is not None:
-        conn.scheduled_commands.put_nowait(schemas.StopGame(game_id=game_id))
+        conn.outbox.send(schemas.StopGame(game_id=game_id))
     if doc is None or doc.status != GameStatus.PLAYING:
         game_registry.unregister(game_id)
         connections.untrack_game(game_id)

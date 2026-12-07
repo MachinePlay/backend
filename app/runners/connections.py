@@ -1,6 +1,5 @@
 """Live runner connections, in memory. "Online" means present in ``_online``."""
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from uuid import UUID
@@ -10,6 +9,7 @@ from machineplay import schemas
 from app.exceptions import RunnerUnavailableError
 from app.runners.schemas import RunnerLiveEvent
 from app.streaming.streams import runner_stream
+from app.ws import Outbox
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +20,7 @@ class RunnerConnection:
     def __init__(self, runner_id: UUID, max_games: int):
         self.runner_id = runner_id
         self.max_games = max_games
-        self.scheduled_commands: asyncio.Queue[schemas.ServerCommand] = asyncio.Queue()
+        self.outbox: Outbox[schemas.ServerCommand] = Outbox()
         self._game_ids: set[UUID] = set()
         self.latest_telemetry: schemas.Telemetry | None = None
 

@@ -359,7 +359,7 @@ sequenceDiagram
 | # | Bug | Fixed by |
 | --- | --- | --- |
 | 1 | Any disconnect or restart throws away every in-flight game and unsent result | phase 1 |
-| 2 | **One unknown message ends the session (backend) or the process (runner).** The protocol can't be extended while this is deployed, and every runner on PyPI has it. The backend's `Introduction` parse fails the same way and has no timeout | phase 0 |
+| 2 | **One unknown message ends the session (backend) or the process (runner).** The protocol can't be extended while this is deployed, and every runner on PyPI has it. | phase 0 |
 | 3 | **A runner up to 0.2.0 ignores `StartGame.opening`**, plays from the initial position, and the backend records the dealt opening anyway: wrong games that could be rated. Nothing refuses one yet. Prod has only the official runner and `frostmourne` (ours, offline since 2026-08) **[prod]** | phase 0: P9 |
 | 4 | `finish_game` isn't conditional: two endings both apply, and a cancelled game can keep a rating change | phase 0 (P4) |
 | 5 | `/stream/game` for a game that isn't on the bus yields `GameEndEvent(result, pgn)`: status defaults to `ended`, no reason, and the final moves never arrive. Also hit when a game ends between the page's fetch and opening the stream | phase 0 |
@@ -416,8 +416,9 @@ A machine reboot or a Docker daemon restart still kills games in every phase.
 
 Do this first: it is what lets the protocol change later.
 
-- [ ] Both `/ws` receivers: on `ValidationError`, log and continue (P5). Timeout on
-      the runner's intro and on play's `Hello`.
+- [ ] Both `/ws` receivers: on `ValidationError`, log and continue (P5). The backend's
+      half is the runner's parser in `runner_session` returning None, as play's does.
+- [x] Timeout on the runner's intro and on play's `Hello` (`app/ws.py`).
 - [ ] `PROTOCOL = "1.0"` in `machineplay`, one for both sockets (P6). `Introduction`
       and `Hello` send it with the package version; play's integer goes. Store both
       on `Runner`, show them on its page.

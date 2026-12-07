@@ -556,7 +556,7 @@ async def test_cancel_aborts_live_and_pending_games() -> None:
             ),
         )
         # Drain the StartGame command the live game queued.
-        conn.scheduled_commands.get_nowait()
+        conn.outbox.get_nowait()
 
         await tournaments.cancel_tournament(user, tour.id)
 
@@ -571,7 +571,7 @@ async def test_cancel_aborts_live_and_pending_games() -> None:
         assert alive == 0
         assert conn.active_games == 0
         # The live game's runner was told to stop it.
-        stop = conn.scheduled_commands.get_nowait()
+        stop = conn.outbox.get_nowait()
         assert isinstance(stop, StopGame)
     finally:
         _cleanup(conn)
@@ -623,15 +623,15 @@ async def test_aborted_game_is_stopped_before_the_next_one_starts() -> None:
                 runner_id=conn.runner_id,
             ),
         )
-        first = conn.scheduled_commands.get_nowait()
+        first = conn.outbox.get_nowait()
         assert isinstance(first, StartGame)
 
         await lifecycle.abort_game(first.game_id, reason="cancelled")
 
-        stop = conn.scheduled_commands.get_nowait()
+        stop = conn.outbox.get_nowait()
         assert isinstance(stop, StopGame)
         assert stop.game_id == first.game_id
-        assert isinstance(conn.scheduled_commands.get_nowait(), StartGame)
+        assert isinstance(conn.outbox.get_nowait(), StartGame)
     finally:
         _cleanup(conn)
 

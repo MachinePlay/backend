@@ -1,9 +1,12 @@
+import asyncio
 from uuid import uuid4
 
 from fastapi import WebSocketDisconnect
 from httpx import ASGITransport, AsyncClient
 from machineplay import schemas as ws_schemas
+from machineplay.play_protocol import REFUSED
 from machineplay.schemas import HardwareInfo
+from starlette.datastructures import URL
 
 from app.auth.tokens import mint_token
 from app.engines.models import Engine
@@ -192,13 +195,20 @@ async def test_upsert_rejects_owner_mismatch() -> None:
 
 class _FakeWS:
     """Minimal WebSocket double: hands back queued client messages in order,
-    then raises WebSocketDisconnect (as Starlette does) to end the session."""
+    then raises WebSocketDisconnect (as Starlette does) to end the session,
+    or with `hold` waits for the server to close it."""
 
-    def __init__(self, messages: list[str], authorization: str) -> None:
+    url = URL("ws://test/ws")
+
+    def __init__(
+        self, messages: list[str], authorization: str, *, hold: bool = False
+    ) -> None:
         self._messages = list(messages)
         self.headers = {"Authorization": authorization}
         self.sent: list[str] = []
-        self.closed: int | None = None
+        self.closed: tuple[int, str | None] | None = None
+        self._hold = hold
+        self._closed = asyncio.Event()
 
     async def accept(self) -> None:
         pass
@@ -206,13 +216,16 @@ class _FakeWS:
     async def receive_text(self) -> str:
         if self._messages:
             return self._messages.pop(0)
+        if self._hold:
+            await self._closed.wait()
         raise WebSocketDisconnect(code=1006)
 
     async def send_text(self, data: str) -> None:
         self.sent.append(data)
 
-    async def close(self, code: int = 1000) -> None:
-        self.closed = code
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        self.closed = (code, reason)
+        self._closed.set()
 
 
 async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
@@ -254,6 +267,36 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
 
     # Runner went offline, so it no longer appears in the live snapshot.
     assert runner_id not in {e.runner_id for e in connections.live_snapshot()}
+
+
+async def test_runner_ws_refuses_a_malformed_intro() -> None:
+    owner = await User(github_id=33, login="kim").insert()
+    ws = _FakeWS(['{"cmd": "from_the_future"}'], f"Bearer {await mint_token(owner)}")
+
+    await session.runner_session(ws)  # type: ignore[arg-type]
+
+    assert ws.closed is not None and ws.closed[0] == REFUSED
+    assert await Runner.find_all().count() == 0
+
+
+async def test_closing_the_outbox_closes_the_runner_socket() -> None:
+    owner = await User(github_id=34, login="lee").insert()
+    runner_id = uuid4()
+    intro = ws_schemas.Introduction(
+        runner_id=runner_id, name="lee-box", max_games=1, hardware=_HW
+    )
+    ws = _FakeWS(
+        [intro.model_dump_json()], f"Bearer {await mint_token(owner)}", hold=True
+    )
+
+    task = asyncio.create_task(session.runner_session(ws))  # type: ignore[arg-type]
+    while (conn := connections.find_online(runner_id)) is None:
+        await asyncio.sleep(0)
+    conn.outbox.close("go away")
+    await task
+
+    assert ws.closed == (REFUSED, "go away")
+    assert connections.find_online(runner_id) is None
 
 
 async def _playing_game(owner: User) -> Game:

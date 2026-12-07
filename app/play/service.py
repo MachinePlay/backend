@@ -236,7 +236,9 @@ async def connect_host(user: User, engine_name: str) -> Host:
     async with table.lock:
         game = await get_game(game.id)
         host = tables.seat((user.id, engine_name), table)
-        host.send(protocol.Welcome(game_id=game.id, open_page=not table.subscribers))
+        host.outbox.send(
+            protocol.Welcome(game_id=game.id, open_page=not table.subscribers)
+        )
         _request_search(game, table)
         _publish(game, table)
     return host

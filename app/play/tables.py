@@ -11,6 +11,7 @@ from machineplay.schemas import EngineInfoEvent, UciLine, UciLogEvent
 
 from app.play.schemas import PlayEvent
 from app.streaming.streams import Broadcast
+from app.ws import Outbox
 
 type HostKey = tuple[UUID, str]
 
@@ -40,14 +41,14 @@ class Table(Broadcast[PlayEvent]):
     def start_search(self, search: protocol.Search) -> None:
         assert self.host is not None
         self.search, self.info, self.error = search, None, None
-        self.host.send(search)
+        self.host.outbox.send(search)
 
     def end_search(self, error: str | None = None) -> None:
         self.search, self.info, self.error = None, None, error
 
     def cancel_search(self) -> None:
         if self.search is not None and self.host is not None:
-            self.host.send(protocol.Stop())
+            self.host.outbox.send(protocol.Stop())
         self.end_search()
 
 
@@ -57,11 +58,7 @@ class Host:
     def __init__(self, key: HostKey, table: Table) -> None:
         self.key = key
         self.table = table
-        # A string closes the session for good, with that reason.
-        self.outbox: asyncio.Queue[protocol.BackendMessage | str] = asyncio.Queue()
-
-    def send(self, message: protocol.BackendMessage) -> None:
-        self.outbox.put_nowait(message)
+        self.outbox: Outbox[protocol.BackendMessage] = Outbox()
 
     def move_to(self, table: Table) -> None:
         self.table.cancel_search()
@@ -100,7 +97,7 @@ def remove(host: Host, reason: str) -> bool:
     if host.table.host is host:
         host.table.host = None
         host.table.end_search()
-    host.outbox.put_nowait(reason)
+    host.outbox.close(reason)
     return True
 
 

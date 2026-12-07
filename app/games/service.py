@@ -133,19 +133,13 @@ async def schedule_game(
                 "max_games": runner.max_games,
             },
         )
+    command = _start_command(doc, white_version, black_version)
     runner.track_game(doc.id)
     streams.game_registry.register_game(doc.id)
-    try:
-        await runner.scheduled_commands.put(
-            _start_command(doc, white_version, black_version)
-        )
-    except BaseException:
-        runner.untrack_game(doc.id)
-        streams.game_registry.unregister(doc.id)
-        raise
+    runner.outbox.send(command)
 
-    # A runner that disconnected during the enqueue had its cleanup miss this
-    # game; roll the slot back and let the caller handle the doc.
+    # A runner the caller looked up before an await may be gone, its cleanup
+    # missing this game; roll the slot back and let the caller handle the doc.
     if not connections.is_current(runner):
         runner.untrack_game(doc.id)
         streams.game_registry.unregister(doc.id)

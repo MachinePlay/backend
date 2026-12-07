@@ -100,8 +100,7 @@ async def _abort_active_games(engine_ids: list[UUID], runner_ids: list[UUID]) ->
 
 
 def _drop_runner_connection(runner_id: UUID) -> None:
-    """Take a deleted runner offline now: its socket may linger, and
-    ``get_online`` would keep scheduling onto it."""
     conn = connections.find_online(runner_id)
     if conn is not None:
         connections.mark_offline(conn)
+        conn.outbox.close("account deleted")

@@ -127,7 +127,7 @@ async def test_start_game_schedules_and_persists() -> None:
 
         # The slot is reserved and the start command is queued with the tc.
         assert conn.active_games == 1
-        cmd = conn.scheduled_commands.get_nowait()
+        cmd = conn.outbox.get_nowait()
         assert isinstance(cmd, ws_schemas.StartGame)
         assert cmd.tc == "10+0.1"
     finally:
@@ -223,7 +223,7 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
             )
             assert resp.status_code == 200
             game_id = resp.json()["id"]
-            conn.scheduled_commands.get_nowait()  # drop the StartGame
+            conn.outbox.get_nowait()  # drop the StartGame
 
             resp = await client.post(f"/game/{game_id}/cancel", headers=headers)
             assert resp.status_code == 204
@@ -234,7 +234,7 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
             assert doc.reason == "cancelled"
             # Slot freed and the runner was told to kill the game.
             assert conn.active_games == 0
-            stop = conn.scheduled_commands.get_nowait()
+            stop = conn.outbox.get_nowait()
             assert isinstance(stop, ws_schemas.StopGame)
             assert str(stop.game_id) == game_id
 
@@ -316,7 +316,7 @@ async def test_start_game_deals_an_opening_and_sends_it_to_the_runner() -> None:
         assert doc.book_plies == books.PLIES
 
         # The runner is handed the line itself — no book file ever reaches it.
-        cmd = conn.scheduled_commands.get_nowait()
+        cmd = conn.outbox.get_nowait()
         assert isinstance(cmd, ws_schemas.StartGame)
         assert cmd.opening == doc.opening_moves
     finally:

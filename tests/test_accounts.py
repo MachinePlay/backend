@@ -210,10 +210,7 @@ async def test_delete_account_ends_its_running_tournament_and_games(
         assert all(g.ended_at is not None for g in played)
 
         # The runner was told to kill the containers of the live one.
-        stops = [
-            conn.scheduled_commands.get_nowait()
-            for _ in range(conn.scheduled_commands.qsize())
-        ]
+        stops = [conn.outbox.get_nowait() for _ in range(conn.outbox.qsize())]
         assert any(isinstance(c, StopGame) for c in stops)
     finally:
         _cleanup(conn)

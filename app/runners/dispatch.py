@@ -80,18 +80,8 @@ async def schedule_game(
             runner.stop_game(doc.id)
             return
         doc.status = GameStatus.PLAYING
-        if not connections.is_current(runner):
-            # Its cleanup ran during the transition and saw a PENDING game.
-            # Nothing to rate, and a reconnect requeues a tournament game.
-            await lifecycle.transition(
-                Game.id == doc.id,
-                from_=GameStatus.PLAYING,
-                to=GameStatus.ABORTED,
-                **lifecycle.aborted(AbortReason.RUNNER_DISCONNECTED),
-            )
-            raise RunnerUnavailableError(
-                "runner went offline", details={"runner_id": str(runner.runner_id)}
-            )
+        # A runner that left meanwhile may never have got the StartGame; if so,
+        # it won't list the game when it is back, and reconciling aborts it.
         if not runner.is_playing(doc.id):
             # Refused or ended during the transition; a no-op for the latter.
             await lifecycle.transition(
@@ -108,19 +98,50 @@ async def schedule_game(
     logger.info("scheduled game=%s on runner=%s", doc.id, runner.runner_id)
 
 
-async def _requeue(*games_filter: Mapping[str, Any] | bool) -> None:
-    """Conditional on the abort, so it can't reset a game that was dispatched
-    again."""
-    await lifecycle.transition(
+# Plays of one pairing, the first included.
+MAX_ATTEMPTS = 3
+
+# What a retry keeps: the pairing, its place and its opening.
+_CARRIED = [
+    "white",
+    "black",
+    "white_name",
+    "black_name",
+    "white_version",
+    "black_version",
+    "white_version_name",
+    "black_version_name",
+    "creator",
+    "runner",
+    "tc",
+    "tournament",
+    "tournament_seq",
+    "rated",
+    "book",
+    "opening_moves",
+]
+
+
+async def _retry(*games_filter: Mapping[str, Any] | bool) -> None:
+    """A new PENDING game for each matching game that infrastructure aborted
+    (P3), up to MAX_ATTEMPTS. Only this runner's worker retries its
+    tournaments' games, so no two passes race for one."""
+    aborted = await Game.find(
         *games_filter,
+        Game.status == GameStatus.ABORTED,
         In(Game.abort_reason, [r for r in AbortReason if r.retryable]),
-        from_=GameStatus.ABORTED,
-        to=GameStatus.PENDING,
-        result=None,
-        reason=None,
-        abort_reason=None,
-        ended_at=None,
-    )
+        ref_field(Game.retried_as) == None,
+        Game.attempt < MAX_ATTEMPTS,
+    ).to_list()
+    for doc in aborted:
+        retry = await Game(
+            **{name: getattr(doc, name) for name in _CARRIED},
+            attempt=doc.attempt + 1,
+        ).insert()
+        await Game.find_one(Game.id == doc.id).update(
+            {"$set": {"retried_as": Game.link_from_id(retry.id).to_ref()}}
+        )
+        logger.info("game=%s retried as game=%s", doc.id, retry.id)
 
 
 async def _versions_of(pending: list[Game]) -> dict[UUID, EngineVersion]:
@@ -187,7 +208,7 @@ async def _serve(conn: RunnerConnection) -> None:
         .to_list()
     )
     if tours:
-        await _requeue(In(ref_field(Game.tournament), [tour.id for tour in tours]))
+        await _retry(In(ref_field(Game.tournament), [tour.id for tour in tours]))
     await _fill(
         conn,
         ref_field(Game.tournament) == None,

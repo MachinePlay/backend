@@ -1,12 +1,15 @@
 """The runner WebSocket session: one connected runner's whole lifecycle."""
 
 import logging
+from uuid import UUID
 
 from fastapi import WebSocket
 from machineplay import schemas
 
 from app import signals, ws as app_ws
+from app.documents import ref_field
 from app.exceptions import NotFoundError
+from app.games import live
 from app.games.lifecycle import abort_game, finish_game, persist_event, unschedule
 from app.games.models import AbortReason, Game, GameStatus
 from app.runners import connections, dispatch, service as runners
@@ -35,15 +38,31 @@ async def runner_session(ws: WebSocket) -> None:
         await ws.close(schemas.REFUSED, "this runner id belongs to another account")
         return
 
-    runner = connections.mark_online(hello.runner_id, hello.max_games)
-    logger.info(
-        "runner connected id=%s name=%s owner=%s max_games=%d machineplay=%s",
-        hello.runner_id,
-        doc.name,
-        user.login,
-        hello.max_games,
-        hello.version,
+    runner = await connections.take_over(
+        hello.runner_id, hello.max_games, hello.protocol
     )
+    try:
+        logger.info(
+            "runner connected id=%s name=%s owner=%s max_games=%d games=%d "
+            "machineplay=%s",
+            hello.runner_id,
+            doc.name,
+            user.login,
+            hello.max_games,
+            len(hello.games),
+            hello.version,
+        )
+        await _serve(ws, runner, hello)
+    finally:
+        try:
+            await runners.touch_last_seen(hello.runner_id)
+        finally:
+            runner.ended.set()
+
+
+async def _serve(ws: WebSocket, runner: RunnerConnection, hello: schemas.Hello) -> None:
+    """Reconcile, then play until the socket goes. The games stay: the runner
+    plays on and resumes them when it is back."""
 
     async def receive(text: str) -> bool:
         message = schemas.parse_runner(text)
@@ -58,20 +77,45 @@ async def runner_session(ws: WebSocket) -> None:
             logger.warning("unexpected duplicate hello from runner")
         else:
             await on_game_message(runner, message)
+            if runner.acks_endings and isinstance(
+                message, schemas.GameEnd | schemas.GameAbort
+            ):
+                runner.outbox.send(schemas.GameEndAck(game_id=message.game_id))
         return True
 
-    dispatcher = dispatch.start_worker(runner)
+    dispatcher: signals.Worker | None = None
     try:
+        # Before the dispatch worker, so it sees the slots the games hold.
+        await reconcile(runner, hello.games)
+        dispatcher = dispatch.start_worker(runner)
         await app_ws.serve(ws, runner.outbox, receive)
         logger.info("runner disconnected id=%s", hello.runner_id)
     finally:
-        # Offline first, so nothing new is scheduled onto it. A runner that
-        # already reconnected stays online.
+        # Offline first, so the worker's last pass schedules nothing onto it.
         connections.mark_offline(runner)
-        await dispatcher.stop()
-        for game_id in runner.game_ids():
-            await abort_game(game_id, AbortReason.RUNNER_DISCONNECTED)
-        await runners.touch_last_seen(hello.runner_id)
+        if dispatcher is not None:
+            await dispatcher.stop()
+
+
+async def reconcile(runner: RunnerConnection, listed: list[UUID]) -> None:
+    """Converge on the games the runner says it has: adopt those it plays for
+    us, stop the rest, and abort ours it doesn't list (STREAMING.md, P2)."""
+    playing = {
+        doc.id
+        for doc in await Game.find(
+            ref_field(Game.runner) == runner.runner_id,
+            Game.status == GameStatus.PLAYING,
+        ).to_list()
+    }
+    for game_id in listed:
+        if game_id in playing:
+            live.adopt(game_id, runner)
+        else:
+            # Its containers hold a slot until the runner reports them gone.
+            runner.track_game(game_id)
+            runner.stop_game(game_id)
+    for game_id in playing.difference(listed):
+        await abort_game(game_id, AbortReason.RUNNER_RESTARTED)
 
 
 async def on_game_message(
@@ -143,7 +187,8 @@ async def publish(
                 return
             event = snapshot_event(doc)
         case schemas.Move():
-            await persist_event(message.game_id, message)
+            if not await persist_event(message.game_id, message):
+                return
             event = MoveEvent.model_validate(message, from_attributes=True)
         case schemas.EngineInfo():
             event = EngineInfoEvent.model_validate(message, from_attributes=True)

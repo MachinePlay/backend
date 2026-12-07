@@ -9,6 +9,7 @@ from app.exceptions import NotFoundError
 from app.games.models import Game, GameFields, GameStatus, GameSummary
 from app.games.schemas import GameDetailOut, GameOut
 from app.ratings import service as ratings
+from app.runners import connections
 from app.runners.models import Runner
 from app.tournaments.models import Tournament
 
@@ -81,6 +82,7 @@ async def game_detail(game_id: UUID) -> GameDetailOut:
             "pgn": doc.pgn,
             "evals": doc.evals,
             "uci_tail": doc.uci_tail,
+            "retried_as_id": ref_id(doc.retried_as) if doc.retried_as else None,
         }
     )
     if doc.runner_id is not None:
@@ -88,6 +90,7 @@ async def game_detail(game_id: UUID) -> GameDetailOut:
         if runner is not None:
             detail.runner_name = runner.name
             detail.runner_owner_id = ref_id(runner.owner)
+            detail.runner_online = connections.find_online(runner.id) is not None
     cat = ratings.category(doc.tc)
     for side, vid in (("white", doc.white_version_id), ("black", doc.black_version_id)):
         version = await EngineVersion.get(vid)

@@ -76,6 +76,9 @@ class GameDetailOut(GameOut):
     uci_tail: list[UciLine] = []
     runner_name: str | None = None
     runner_owner_id: UUID | None = None
+    runner_online: bool = False
+    # The game that replays this aborted one.
+    retried_as_id: UUID | None = None
     # Each version's rating now, in the game's category.
     white_current: Rating | None = None
     black_current: Rating | None = None

@@ -105,7 +105,10 @@ async def tournament_games(
     offset: int,
 ) -> TournamentGamesOut:
     await get_tournament(tournament_id)
-    query = [ref_field(Game.tournament) == tournament_id]
+    query = [
+        ref_field(Game.tournament) == tournament_id,
+        ref_field(Game.retried_as) == None,
+    ]
     if status is not None:
         query.append(Game.status == status)
     total = await Game.find(*query).count()
@@ -154,7 +157,10 @@ async def _game_counts(tournament_ids: list[UUID]) -> dict[UUID, tuple[int, int]
     if not tournament_ids:
         return {}
     rows = (
-        await Game.find(In(ref_field(Game.tournament), tournament_ids))
+        await Game.find(
+            In(ref_field(Game.tournament), tournament_ids),
+            ref_field(Game.retried_as) == None,
+        )
         .aggregate(
             [
                 {

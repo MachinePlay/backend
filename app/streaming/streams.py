@@ -15,6 +15,7 @@ from app.streaming.schemas import (
     GameEndEvent,
     GameStartEvent,
     GameStreamEvent,
+    SnapshotEvent,
     UciLogEvent,
     snapshot_event,
 )
@@ -95,7 +96,11 @@ class LiveStream(Broadcast[tuple[UUID, GameStreamEvent]]):
         # Any game's end: a subscriber may know it from the initial /game fetch.
         if game_id in self.tracked or isinstance(event, GameEndEvent):
             self._publish((game_id, event))
-        elif isinstance(event, GameStartEvent) and len(self.tracked) < self.LIMIT:
+        elif (
+            # A resumed game sends no second start.
+            isinstance(event, GameStartEvent | SnapshotEvent)
+            and len(self.tracked) < self.LIMIT
+        ):
             self.tracked.add(game_id)
             self._publish((game_id, event))
 

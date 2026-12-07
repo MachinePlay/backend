@@ -28,7 +28,10 @@ class OutcomeCount(NamedTuple):
 
 async def outcome_counts(tournament_id: UUID) -> list[OutcomeCount]:
     rows = (
-        await Game.find(ref_field(Game.tournament) == tournament_id)
+        await Game.find(
+            ref_field(Game.tournament) == tournament_id,
+            ref_field(Game.retried_as) == None,
+        )
         .aggregate(
             [
                 {

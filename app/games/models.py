@@ -38,8 +38,10 @@ class AbortReason(StrEnum):
     TOURNAMENT_CANCELLED = auto()
     OWNER_ACCOUNT_DELETED = auto()
     ENGINE_VERSION_MISSING = auto()
+    # Away longer than the reaper's grace.
     RUNNER_DISCONNECTED = auto()
-    BACKEND_RESTARTED = auto()
+    # Came back without the game.
+    RUNNER_RESTARTED = auto()
     STOPPED = auto()
     INVALID_OPENING = auto()
     IMAGE_PULL_FAILED = auto()
@@ -50,7 +52,7 @@ class AbortReason(StrEnum):
     @property
     def retryable(self) -> bool:
         """Infrastructure faults. Engine faults aren't: retrying them could loop."""
-        return self in (AbortReason.RUNNER_DISCONNECTED, AbortReason.BACKEND_RESTARTED)
+        return self in (AbortReason.RUNNER_DISCONNECTED, AbortReason.RUNNER_RESTARTED)
 
     @property
     def text(self) -> str:
@@ -161,6 +163,9 @@ class GameSummary(GameFields):
 
 class Game(UUIDDocument, GameFields):
     rated_at: datetime | None = None
+    # A retry is a new game: a tournament counts only the last of the chain.
+    retried_as: Link["Game"] | None = None
+    attempt: int = 1
     # Parallel to `moves`; None where the engine said nothing scoreable.
     evals: list[SearchInfo | None] = Field(default_factory=list)
     # The live stream carries the full UCI transcript; only this tail is kept.

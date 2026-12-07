@@ -1,6 +1,5 @@
 from uuid import UUID, uuid4
 
-import pytest
 from machineplay import schemas
 
 from app.engines.models import Engine
@@ -119,13 +118,20 @@ async def test_snapshot_recomputes_the_score() -> None:
         ),
     )
     assert await _score(g) == Score(mate=-3)
-    # A retried game starts over from its opening.
+    # A snapshot replaces everything.
     await persist_event(g.id, snapshot(None, None))
     assert await _score(g) is None
 
 
-async def test_unknown_game_id_is_a_noop(caplog: pytest.LogCaptureFixture) -> None:
-    missing_id = uuid4()
-    with caplog.at_level("WARNING"):
-        await persist_event(missing_id, _move(missing_id, 0))
-    assert any("unknown game_id" in r.message for r in caplog.records)
+async def test_a_move_applies_only_on_top_of_the_ply_before_it() -> None:
+    g = await _make_game()
+
+    assert await persist_event(g.id, _move(g.id, 0, "e4"))
+    # A gap: plies 1–3 were played while the backend was away.
+    assert not await persist_event(g.id, _move(g.id, 4, "Nf3"))
+    # A repeat.
+    assert not await persist_event(g.id, _move(g.id, 0, "e4"))
+    assert not await persist_event(uuid4(), _move(g.id, 0))
+
+    refreshed = await Game.get(g.id)
+    assert refreshed is not None and refreshed.moves == ["e4"]

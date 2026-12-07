@@ -17,8 +17,6 @@ from app.engines.models import Engine, EngineVersion
 from app.exceptions import (
     ForbiddenError,
     InvalidError,
-    NotFoundError,
-    RunnerUnavailableError,
 )
 from app.fields import TimeControl
 from app.games import lifecycle, service as games
@@ -422,7 +420,7 @@ async def test_finishing_a_game_dispatches_the_next_and_completes() -> None:
         _cleanup(conn)
 
 
-async def test_disconnect_pauses_and_reconnect_resumes() -> None:
+async def test_a_game_the_runner_lost_is_retried_as_a_new_game() -> None:
     user = await User(github_id=5, login="erin").insert()
     e1 = await _engine(user, "a")
     e2 = await _engine(user, "b")
@@ -440,30 +438,74 @@ async def test_disconnect_pauses_and_reconnect_resumes() -> None:
                 runner_id=runner_id,
             ),
         )
-        playing = await Game.find_one(
-            ref_field(Game.tournament) == tour.id, Game.status == GameStatus.PLAYING
-        )
-        assert playing is not None
+        (lost,) = conn.game_ids()
 
-        # As the WS session does on disconnect: offline, then abort its games.
+        # Offline: the game waits for the runner.
         connections.mark_offline(conn)
-        await lifecycle.abort_game(playing.id, AbortReason.RUNNER_DISCONNECTED)
         await signals.drain()
-        # Paused: nothing is counted, and the tournament is still running.
-        refreshed = await Tournament.get(tour.id)
-        assert refreshed is not None
-        assert refreshed.status == TournamentStatus.RUNNING
+        doc = await Game.get(lost)
+        assert doc is not None and doc.status == GameStatus.PLAYING
 
-        # The runner reconnects: its new worker retries the game.
+        # Back, without the game: reconciling aborts it, the worker retries it.
         conn2 = connections.mark_online(runner_id, max_games=1)
+        await session.reconcile(conn2, [])
         dispatch.start_worker(conn2)
         await signals.drain()
-        resumed = await Game.get(playing.id)
-        assert resumed is not None
-        assert resumed.status == GameStatus.PLAYING
-        assert conn2.active_games == 1
+
+        old = await Game.get(lost)
+        assert old is not None and old.retried_as is not None
+        assert (old.status, old.abort_reason) == (
+            GameStatus.ABORTED,
+            AbortReason.RUNNER_RESTARTED,
+        )
+        (retry_id,) = conn2.game_ids()
+        assert retry_id == ref_id(old.retried_as)
+        retry = await Game.get(retry_id)
+        assert retry is not None
+        assert (retry.status, retry.attempt) == (GameStatus.PLAYING, 2)
+        assert retry.tournament_seq == old.tournament_seq
+        assert retry.opening_moves == old.opening_moves
+
+        # The tournament counts the retry alone.
+        detail = await tournament_queries.tournament_detail(tour.id)
+        assert (detail.progress.total, detail.progress.aborted) == (1, 0)
+        listed = await tournament_queries.tournament_games(tour.id, None, 10, 0)
+        assert [g.id for g in listed.games] == [retry_id]
     finally:
         _cleanup(conn2 if conn2 is not None else conn)
+
+
+async def test_retries_stop_after_max_attempts() -> None:
+    user = await User(github_id=5, login="erin").insert()
+    e1 = await _engine(user, "a")
+    e2 = await _engine(user, "b")
+    conn = await _online_runner(user, max_games=1)
+    try:
+        tour = await factories.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="cursed",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=_entries(e1, e2),
+                games_per_pairing=1,
+                runner_id=conn.runner_id,
+            ),
+        )
+        for _ in range(dispatch.MAX_ATTEMPTS):
+            (game_id,) = conn.game_ids()
+            await session.reconcile(conn, [])
+            conn.untrack_game(game_id)
+            signals.runner_due(conn.runner_id)
+            await signals.drain()
+
+        assert conn.game_ids() == []
+        refreshed = await Tournament.get(tour.id)
+        assert refreshed is not None
+        assert refreshed.status == TournamentStatus.COMPLETED
+        detail = await tournament_queries.tournament_detail(tour.id)
+        assert (detail.progress.total, detail.progress.aborted) == (1, 1)
+    finally:
+        _cleanup(conn)
 
 
 async def test_requeue_leaves_a_playing_game_alone() -> None:
@@ -547,18 +589,20 @@ async def test_version_deleted_during_a_restart_aborts_only_its_games(
                 runner_id=conn.runner_id,
             ),
         )
-        # A restart aborts games, and no worker requeues them until the runner
-        # reconnects, so nothing is PENDING and the delete is allowed.
+        # The runner comes back without its game, and no worker retries it
+        # until then, so nothing is PENDING and the delete is allowed.
         _cleanup(conn)
-        await lifecycle.abort_orphan_games()
+        conn2 = connections.mark_online(conn.runner_id, max_games=3)
+        await session.reconcile(conn2, [])
         version = await engines.resolve_version(c, None)
         await engines.delete_version(user, c, version.id)
 
-        conn2 = connections.mark_online(conn.runner_id, max_games=3)
         dispatch.start_worker(conn2)
         await signals.drain()
 
-        docs = await Game.find(ref_field(Game.tournament) == tour.id).to_list()
+        docs = await Game.find(
+            ref_field(Game.tournament) == tour.id, ref_field(Game.retried_as) == None
+        ).to_list()
         assert len(docs) == 3
         for doc in docs:
             if c.id in (doc.white_id, doc.black_id):
@@ -713,9 +757,10 @@ async def test_a_game_aborted_while_dispatched_is_stopped_not_played() -> None:
         _cleanup(conn)
 
 
-async def test_a_runner_leaving_during_scheduling_aborts_the_game(
+async def test_a_runner_leaving_during_scheduling_keeps_the_game(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Whether the StartGame got out is for the runner's next hello to say."""
     user = await User(github_id=9, login="ines").insert()
     doc, wv, bv = await _pending_game(user)
     conn = await _online_runner(user, max_games=1)
@@ -726,17 +771,12 @@ async def test_a_runner_leaving_during_scheduling_aborts_the_game(
         return await transition(*args, **kwargs)
 
     monkeypatch.setattr(lifecycle, "transition", runner_leaves)
-    with pytest.raises(RunnerUnavailableError):
-        await dispatch.schedule_game(doc, conn, wv, bv)
+    await dispatch.schedule_game(doc, conn, wv, bv)
 
     refreshed = await Game.get(doc.id)
-    assert refreshed is not None
-    assert (refreshed.status, refreshed.reason) == (
-        GameStatus.ABORTED,
-        "runner disconnected",
-    )
-    with pytest.raises(NotFoundError):
-        streams.game_registry.get_game(doc.id)
+    assert refreshed is not None and refreshed.status == GameStatus.PLAYING
+    streams.game_registry.get_game(doc.id)
+    streams.game_registry.unregister(doc.id)
 
 
 async def test_the_next_game_starts_once_the_runner_reports_the_stopped_one() -> None:

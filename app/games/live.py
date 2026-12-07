@@ -1,9 +1,10 @@
 """A game a runner is playing holds a slot on that runner, an event bus and
-maybe a place on the home feed. They start and stop together, here."""
+maybe a place on the home feed. They start and stop together, here. The slot
+lives only while the runner is connected; the bus as long as the game plays."""
 
 from uuid import UUID
 
-from app.games.models import Game
+from app.games.models import Game, GameStatus, GameSummary
 from app.runners import connections
 from app.runners.connections import RunnerConnection
 from app.streaming.streams import LiveGame, game_registry, live_stream
@@ -12,6 +13,20 @@ from app.streaming.streams import LiveGame, game_registry, live_stream
 def go_live(doc: Game, conn: RunnerConnection) -> None:
     conn.track_game(doc.id)
     game_registry.register_game(doc.id, conn.runner_id)
+
+
+def adopt(game_id: UUID, conn: RunnerConnection) -> None:
+    """A game the runner kept playing while it was away."""
+    conn.track_game(game_id)
+    if game_id not in game_registry.registry:
+        game_registry.register_game(game_id, conn.runner_id)
+
+
+async def restore() -> None:
+    """On startup: every playing game back on a bus, for its runner to resume."""
+    async for doc in Game.find(Game.status == GameStatus.PLAYING).project(GameSummary):
+        if doc.runner_id is not None:
+            game_registry.register_game(doc.id, doc.runner_id)
 
 
 def runner_of(game_id: UUID) -> RunnerConnection | None:

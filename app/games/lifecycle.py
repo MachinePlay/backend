@@ -83,8 +83,9 @@ async def finish_game(
 
 
 async def abort_game(game_id: UUID, reason: AbortReason) -> None:
-    """Abort a playing game and have its runner, if online, kill the containers;
-    a game that already ended keeps its result."""
+    """Abort a playing game and have its runner kill the containers: now if it
+    is online, else when it reconnects and lists the game. A game that already
+    ended keeps its result."""
     doc = await Game.get(game_id)
     # With no await before `finish_game`, so the runner's answer can't end the
     # game first.
@@ -134,20 +135,11 @@ async def abort_games(
         await abort_game(doc.id, reason=reason)
 
 
-async def abort_orphan_games() -> None:
-    """Abort games left PLAYING by a backend restart. PENDING ones wait for
-    their runner's dispatch worker."""
-    count = await transition(
-        from_=GameStatus.PLAYING,
-        to=GameStatus.ABORTED,
-        **aborted(AbortReason.BACKEND_RESTARTED),
-    )
-    if count:
-        logger.info("aborted %d orphan game(s) on startup", count)
-
-
-async def persist_event(game_id: UUID, event: schemas.Snapshot | schemas.Move) -> None:
+async def persist_event(game_id: UUID, event: schemas.Snapshot | schemas.Move) -> bool:
+    """Whether it applied. A move applies only on top of the ply before it;
+    after a gap, the runner's next snapshot repairs the game."""
     update: dict[str, dict[str, object]] = {}
+    games_filter: list[Mapping[str, Any] | bool] = [Game.id == game_id]
     match event:
         case schemas.Snapshot(
             fen=fen, san=moves, evals=evals, white_clock=wc, black_clock=bc
@@ -176,7 +168,10 @@ async def persist_event(game_id: UUID, event: schemas.Snapshot | schemas.Move) -
             update["$set"] = {"fen": fen, "white_clock": wc, "black_clock": bc}
             if score := score_at(analysis, ply):
                 update["$set"]["score"] = score.model_dump()
+            games_filter.append({"moves": {"$size": ply}})
 
-    result = await Game.find_one(Game.id == game_id).update(update)
+    result = await Game.find_one(*games_filter).update(update)
     if result.matched_count == 0:
-        logger.warning("event for unknown game_id=%s", game_id)
+        logger.warning("game=%s: %s doesn't apply, dropped", game_id, event.type)
+        return False
+    return True

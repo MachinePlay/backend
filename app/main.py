@@ -13,13 +13,14 @@ from app.books import service as books
 from app.books.router import router as books_router
 from app.config import settings
 from app.engines.router import router as engines_router
-from app.games import lifecycle
+from app.games import live
 from app.games.router import router as games_router
 from app.play.router import router as play_router
 from app.ratings import service as ratings
 from app.ratings.router import router as ratings_router
 from app.registry import service as registry
 from app.registry.router import router as registry_router
+from app.runners import reaper
 from app.runners.router import router as runners_router
 from app.seo.router import router as seo_router
 from app.streaming.router import router as streaming_router
@@ -41,12 +42,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         registry.signer()
     client = await db.connect()
     await books.seed()
-    await lifecycle.abort_orphan_games()
+    await live.restore()
     ratings.start_worker()
+    reaping = reaper.start()
     try:
         yield
     finally:
         logger.info("lifespan shutdown")
+        reaping.cancel()
         await signals.stop_all()
         await client.close()
 

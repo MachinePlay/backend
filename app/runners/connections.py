@@ -1,9 +1,12 @@
 """Live runner connections, in memory. "Online" means present in ``_online``."""
 
+import asyncio
+from collections import defaultdict
 from collections.abc import AsyncIterator
 from uuid import UUID
 
 from machineplay import schemas
+from machineplay.schemas import PROTOCOL, protocol_tuple
 
 from app.exceptions import RunnerUnavailableError
 from app.runners.schemas import RunnerLiveEvent, RunnerTelemetry
@@ -26,10 +29,14 @@ class RunnerConnection:
     """Live state of one connected runner: its command queue and the games
     holding its slots."""
 
-    def __init__(self, runner_id: UUID, max_games: int):
+    def __init__(self, runner_id: UUID, max_games: int, protocol: str = PROTOCOL):
         self.runner_id = runner_id
         self.max_games = max_games
+        # P8: a command goes only to a runner whose minor knows it.
+        self.acks_endings = protocol_tuple(protocol) >= (1, 1)
         self.outbox: Outbox[schemas.BackendMessage] = Outbox()
+        # Set once its session has finished, cleanup included.
+        self.ended = asyncio.Event()
         self._game_ids: set[UUID] = set()
         # Stopped, but still holding a slot until the runner reports the end:
         # its containers outlive the abort.
@@ -97,11 +104,28 @@ async def live_events() -> AsyncIterator[RunnerLiveEvent]:
         runner_stream.unsubscribe(q)
 
 
-def mark_online(runner_id: UUID, max_games: int) -> RunnerConnection:
-    conn = RunnerConnection(runner_id, max_games)
+def mark_online(
+    runner_id: UUID, max_games: int, protocol: str = PROTOCOL
+) -> RunnerConnection:
+    conn = RunnerConnection(runner_id, max_games, protocol)
     _online[runner_id] = conn
     runner_stream.broadcast(live_event(conn))
     return conn
+
+
+_claims: defaultdict[UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
+REPLACED = "replaced by a newer connection of this runner"
+
+
+async def take_over(runner_id: UUID, max_games: int, protocol: str) -> RunnerConnection:
+    """Online as the runner's only connection. An older one, often a socket
+    not yet noticed dead, is closed and its session waited out first, so two
+    sessions never write to one game."""
+    async with _claims[runner_id]:
+        while (old := _online.get(runner_id)) is not None:
+            old.outbox.close(REPLACED)
+            await old.ended.wait()
+        return mark_online(runner_id, max_games, protocol)
 
 
 def mark_offline(conn: RunnerConnection) -> None:

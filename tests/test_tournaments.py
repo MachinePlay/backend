@@ -5,7 +5,7 @@ from uuid import uuid4
 import chess
 import pytest
 from bson import DBRef
-from machineplay.schemas import GameEndEvent, GameStatus, StartGame, StopGame
+from machineplay.schemas import StartGame, StopGame
 from pydantic import ValidationError
 
 from app import signals
@@ -22,10 +22,11 @@ from app.exceptions import (
 )
 from app.fields import TimeControl
 from app.games import lifecycle, service as games
-from app.games.models import AbortReason, Game
+from app.games.models import AbortReason, Game, GameStatus
 from app.runners import connections, dispatch
 from app.runners.models import Runner
 from app.streaming import streams
+from app.streaming.schemas import GameEndEvent
 from app.tournaments import (
     pairings,
     queries as tournament_queries,

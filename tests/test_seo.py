@@ -3,10 +3,10 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from machineplay.schemas import GameStatus
 
 from app.documents import utcnow
 from app.engines.models import Engine, EngineVersion
+from app.games.models import GameStatus
 from app.main import app
 from app.seo import sitemap
 from app.users.models import User

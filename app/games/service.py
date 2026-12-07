@@ -5,8 +5,6 @@ import logging
 import random
 from uuid import UUID
 
-from machineplay.schemas import GameStatus
-
 from app import signals
 from app.books import service as books
 from app.documents import ref_field, ref_id
@@ -15,7 +13,7 @@ from app.engines.service import resolve_version
 from app.exceptions import ConflictError, ForbiddenError, InvalidError
 from app.fields import TimeControl
 from app.games import lifecycle, queries as game_queries
-from app.games.models import AbortReason, Game
+from app.games.models import AbortReason, Game, GameStatus
 from app.games.schemas import StartGameRequest, StartGameResponse
 from app.runners import connections
 from app.runners.models import Runner

@@ -2,9 +2,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from machineplay import schemas
 
 from app.auth.dependencies import CurrentUser
+from app.games.models import GameStatus
 from app.tournaments import queries as tournament_queries, service as tournaments
 from app.tournaments.schemas import (
     MAX_GAMES_PER_TOURNAMENT,
@@ -42,7 +42,7 @@ async def get_tournament(tournament_id: UUID) -> TournamentDetailOut:
 @router.get("/tournament/{tournament_id}/games", response_model=TournamentGamesOut)
 async def get_tournament_games(
     tournament_id: UUID,
-    status: schemas.GameStatus | None = None,
+    status: GameStatus | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0, le=MAX_GAMES_PER_TOURNAMENT)] = 0,
 ) -> TournamentGamesOut:

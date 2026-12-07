@@ -3,10 +3,9 @@ the display text."""
 
 from typing import Any
 
-from machineplay.schemas import GameStatus
 from pymongo.asynchronous.database import AsyncDatabase
 
-from app.games.models import AbortReason
+from app.games.models import AbortReason, GameStatus
 
 
 async def migrate(database: AsyncDatabase[dict[str, Any]]) -> None:

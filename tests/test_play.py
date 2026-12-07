@@ -7,9 +7,10 @@ from uuid import UUID, uuid4
 from httpx import ASGITransport, AsyncClient, Response
 from itsdangerous import TimestampSigner
 from machineplay import play_protocol as protocol
-from machineplay.schemas import GameStatus, SearchInfo
+from machineplay.schemas import SearchInfo
 
 from app.config import settings
+from app.games.models import GameStatus
 from app.main import app
 from app.play import service as play, tables
 from app.play.models import HumanGame, Side

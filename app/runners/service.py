@@ -7,7 +7,7 @@ from machineplay import schemas
 from app.documents import ref_field, ref_id, utcnow
 from app.exceptions import ForbiddenError, NotFoundError
 from app.games import queries as game_queries
-from app.games.models import Game, GameSummary
+from app.games.models import Game, GameStatus, GameSummary
 from app.runners import connections
 from app.runners.models import Runner
 from app.runners.schemas import RunnerDetailOut, RunnerOut, RunnerUpdateRequest
@@ -68,7 +68,7 @@ async def _games_played(runner_ids: list[UUID]) -> dict[UUID, int]:
     rows = (
         await Game.find(
             In(ref_field(Game.runner), runner_ids),
-            Game.status == schemas.GameStatus.ENDED,
+            Game.status == GameStatus.ENDED,
         )
         .aggregate([{"$group": {"_id": "$runner.$id", "n": {"$sum": 1}}}])
         .to_list()
@@ -115,7 +115,7 @@ async def runner_detail(runner_id: UUID) -> RunnerDetailOut:
     playing = (
         await Game.find(
             ref_field(Game.runner) == runner_id,
-            Game.status == schemas.GameStatus.PLAYING,
+            Game.status == GameStatus.PLAYING,
         )
         .sort("+created_at")
         .project(GameSummary)
@@ -124,7 +124,7 @@ async def runner_detail(runner_id: UUID) -> RunnerDetailOut:
     recent = (
         await Game.find(
             ref_field(Game.runner) == runner_id,
-            Game.status == schemas.GameStatus.ENDED,
+            Game.status == GameStatus.ENDED,
         )
         .sort("-ended_at")
         .limit(10)

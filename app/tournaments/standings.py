@@ -2,11 +2,9 @@ from collections import Counter
 from typing import NamedTuple
 from uuid import UUID
 
-from machineplay.schemas import GameStatus
-
 from app.documents import ref_field
 from app.fields import TimeControl
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.ratings.models import Rating
 from app.tournaments.models import Tournament
 from app.tournaments.schemas import StandingRow, TournamentProgress

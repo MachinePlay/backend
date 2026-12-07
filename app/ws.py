@@ -59,22 +59,18 @@ async def accept[H: BaseModel](
     return user, message
 
 
-async def serve[R, M: BaseModel](
+async def serve[M: BaseModel](
     ws: WebSocket,
     outbox: Outbox[M],
-    parse: Callable[[str], R | None],
-    handle: Callable[[R], Awaitable[None]],
+    receive: Callable[[str], Awaitable[bool]],
 ) -> None:
     """Receive and send until the client leaves or the outbox closes the session.
-    A message `parse` returns None for is skipped."""
+    `receive` returns False for a message it doesn't know, which is skipped."""
 
     async def receiver() -> None:
         while True:
-            message = parse(await ws.receive_text())
-            if message is None:
+            if not await receive(await ws.receive_text()):
                 logger.info("%s: skipped an unknown message", ws.url.path)
-                continue
-            await handle(message)
 
     async def sender() -> None:
         while not isinstance(message := await outbox.get(), str):

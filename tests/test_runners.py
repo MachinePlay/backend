@@ -12,12 +12,18 @@ from app import signals
 from app.auth.tokens import mint_token
 from app.engines.models import Engine
 from app.games import lifecycle, live
-from app.games.models import Game
+from app.games.models import AbortReason, Game, GameStatus
 from app.main import app
 from app.runners import connections, service as runners, session
 from app.runners.models import Runner
-from app.runners.schemas import RunnerUpdateRequest
+from app.runners.schemas import RunnerTelemetry, RunnerUpdateRequest
 from app.streaming import streams
+from app.streaming.schemas import (
+    GameEndEvent,
+    GameStartEvent,
+    MoveEvent,
+    SnapshotEvent,
+)
 from app.users.models import User
 from tests import factories
 
@@ -235,7 +241,7 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
     token = await mint_token(owner)
     runner_id = uuid4()
 
-    intro = ws_schemas.Introduction(
+    intro = ws_schemas.Hello(
         runner_id=runner_id, name="heidi-box", max_games=4, hardware=_HW
     )
     telemetry = ws_schemas.Telemetry(
@@ -263,7 +269,12 @@ async def test_runner_ws_persists_hardware_and_streams_telemetry() -> None:
         events.append(feed.get_nowait())
     assert [(e.online, e.telemetry) for e in events] == [
         (True, None),
-        (True, telemetry),
+        (
+            True,
+            RunnerTelemetry(
+                cpu_percent=42.5, ram_used_bytes=8 * 1024**3, ram_percent=25.0
+            ),
+        ),
         (False, None),
     ]
 
@@ -284,7 +295,7 @@ async def test_runner_ws_refuses_a_malformed_intro() -> None:
 async def test_closing_the_outbox_closes_the_runner_socket() -> None:
     owner = await User(github_id=34, login="lee").insert()
     runner_id = uuid4()
-    intro = ws_schemas.Introduction(
+    intro = ws_schemas.Hello(
         runner_id=runner_id, name="lee-box", max_games=1, hardware=_HW
     )
     ws = _FakeWS(
@@ -302,8 +313,10 @@ async def test_closing_the_outbox_closes_the_runner_socket() -> None:
 
 
 async def _playing_game(owner: User) -> Game:
-    engine = await Engine(name="e", owner=owner, owner_login=owner.login).insert()
-    return await factories.game(engine, status=ws_schemas.GameStatus.PLAYING).insert()
+    engine = await Engine.find_one(Engine.owner_login == owner.login) or (
+        await Engine(name="e", owner=owner, owner_login=owner.login).insert()
+    )
+    return await factories.game(engine, status=GameStatus.PLAYING).insert()
 
 
 async def test_runner_ws_ignores_events_for_foreign_games() -> None:
@@ -314,13 +327,10 @@ async def test_runner_ws_ignores_events_for_foreign_games() -> None:
     # The game is live, but scheduled on some *other* runner.
     streams.game_registry.register_game(game.id, uuid4())
 
-    intro = ws_schemas.Introduction(
+    intro = ws_schemas.Hello(
         runner_id=uuid4(), name="ivan-box", max_games=4, hardware=_HW
     )
-    foreign_end = ws_schemas.GameEvent(
-        game_id=game.id,
-        event=ws_schemas.GameEndEvent(result="1-0", pgn="fake"),
-    )
+    foreign_end = ws_schemas.GameEnd(game_id=game.id, result="1-0", pgn="fake")
     ws = _FakeWS(
         [intro.model_dump_json(), foreign_end.model_dump_json()], f"Bearer {token}"
     )
@@ -329,7 +339,7 @@ async def test_runner_ws_ignores_events_for_foreign_games() -> None:
 
         refreshed = await Game.get(game.id)
         assert refreshed is not None
-        assert refreshed.status == ws_schemas.GameStatus.PLAYING
+        assert refreshed.status == GameStatus.PLAYING
         assert refreshed.pgn is None
     finally:
         streams.game_registry.unregister(game.id)
@@ -357,7 +367,7 @@ async def test_finish_game_persists_frees_slot_and_wakes_the_runner() -> None:
     try:
         await lifecycle.finish_game(
             game.id,
-            ws_schemas.GameEndEvent(result="0-1", pgn="1. e4 0-1", reason="checkmate"),
+            GameEndEvent(result="0-1", pgn="1. e4 0-1", reason="checkmate"),
         )
         await signals.drain()
     finally:
@@ -365,7 +375,7 @@ async def test_finish_game_persists_frees_slot_and_wakes_the_runner() -> None:
 
     refreshed = await Game.get(game.id)
     assert refreshed is not None
-    assert refreshed.status == ws_schemas.GameStatus.ENDED
+    assert refreshed.status == GameStatus.ENDED
     assert refreshed.result == "0-1"
     assert refreshed.reason == "checkmate"
     assert refreshed.pgn == "1. e4 0-1"
@@ -379,7 +389,7 @@ async def test_release_hands_the_home_feed_spot_to_another_live_game() -> None:
     shown = await _playing_game(owner)
     waiting = await factories.game(
         await Engine(name="f", owner=owner, owner_login=owner.login).insert(),
-        status=ws_schemas.GameStatus.PLAYING,
+        status=GameStatus.PLAYING,
     ).insert()
     conn = connections.mark_online(uuid4(), max_games=2)
     live.go_live(shown, conn)
@@ -388,7 +398,7 @@ async def test_release_hands_the_home_feed_spot_to_another_live_game() -> None:
     feed.tracked.clear()
     feed.broadcast(
         shown.id,
-        ws_schemas.GameStartEvent(white_name="e", black_name="e", game_id=shown.id),
+        GameStartEvent(white_name="e", black_name="e"),
     )
     events = feed.subscribe()
     try:
@@ -399,7 +409,7 @@ async def test_release_hands_the_home_feed_spot_to_another_live_game() -> None:
         assert feed.tracked == {waiting.id}
         promoted_id, snapshot = events.get_nowait()
         assert promoted_id == waiting.id
-        assert isinstance(snapshot, ws_schemas.FenEvent)
+        assert isinstance(snapshot, SnapshotEvent)
     finally:
         feed.unsubscribe(events)
         await live.release(waiting.id)
@@ -414,16 +424,14 @@ async def test_only_the_first_ending_applies_and_wakes_the_runner() -> None:
     passes = await _passes(conn.runner_id)
     try:
         await lifecycle.finish_game(
-            game.id, ws_schemas.GameEndEvent(result="1-0", reason="checkmate")
+            game.id, GameEndEvent(result="1-0", reason="checkmate")
         )
         await signals.drain()
         # Live again, so a second ending that applied would wake the runner.
         live.go_live(game, conn)
         await lifecycle.finish_game(
             game.id,
-            ws_schemas.GameEndEvent(
-                result="*", status=ws_schemas.GameStatus.ABORTED, reason="cancelled"
-            ),
+            GameEndEvent(result="*", status=GameStatus.ABORTED, reason="cancelled"),
         )
         await signals.drain()
     finally:
@@ -432,7 +440,7 @@ async def test_only_the_first_ending_applies_and_wakes_the_runner() -> None:
 
     refreshed = await Game.get(game.id)
     assert refreshed is not None
-    assert refreshed.status == ws_schemas.GameStatus.ENDED
+    assert refreshed.status == GameStatus.ENDED
     assert (refreshed.result, refreshed.reason) == ("1-0", "checkmate")
     assert len(passes) == 1
 
@@ -442,13 +450,13 @@ async def test_runner_detail_lists_playing_and_finished_games() -> None:
     doc = await Runner(id=uuid4(), owner=owner, owner_login="rio", name="r").insert()
     engine = await Engine(name="e", owner=owner, owner_login="rio").insert()
 
-    def game(status: ws_schemas.GameStatus) -> Game:
+    def game(status: GameStatus) -> Game:
         return factories.game(engine, runner=doc, status=status)
 
-    await game(ws_schemas.GameStatus.PLAYING).insert()
-    await game(ws_schemas.GameStatus.ENDED).insert()
-    await game(ws_schemas.GameStatus.ENDED).insert()
-    await game(ws_schemas.GameStatus.ABORTED).insert()
+    await game(GameStatus.PLAYING).insert()
+    await game(GameStatus.ENDED).insert()
+    await game(GameStatus.ENDED).insert()
+    await game(GameStatus.ABORTED).insert()
 
     async with _client() as client:
         body = (await client.get(f"/runner/{doc.id}")).json()
@@ -458,3 +466,141 @@ async def test_runner_detail_lists_playing_and_finished_games() -> None:
     assert len(body["playing"]) == 1
     assert len(body["recent"]) == 2
     assert listed[0]["games_played"] == 2
+
+
+async def test_runner_ws_skips_unknown_messages() -> None:
+    owner = await User(github_id=35, login="max").insert()
+    runner_id = uuid4()
+    hello = ws_schemas.Hello(runner_id=runner_id, name="m", max_games=1, hardware=_HW)
+    telemetry = ws_schemas.Telemetry(cpu_percent=1.0, ram_used_bytes=1, ram_percent=1.0)
+    ws = _FakeWS(
+        [
+            hello.model_dump_json(),
+            '{"type": "from_the_future"}',
+            telemetry.model_dump_json(),
+        ],
+        f"Bearer {await mint_token(owner)}",
+    )
+    feed = connections.runner_stream.subscribe()
+    try:
+        await session.runner_session(ws)  # type: ignore[arg-type]
+    finally:
+        connections.runner_stream.unsubscribe(feed)
+
+    events = []
+    while not feed.empty():
+        events.append(feed.get_nowait())
+    assert [e.telemetry is not None for e in events] == [False, True, False]
+
+
+async def test_runner_moves_are_persisted_and_streamed() -> None:
+    owner = await User(github_id=36, login="nia").insert()
+    game = await _playing_game(owner)
+    conn = connections.mark_online(uuid4(), max_games=1)
+    live.go_live(game, conn)
+    events = streams.game_registry.get_game(game.id).subscribe()
+    try:
+        await session.on_game_message(
+            conn,
+            ws_schemas.Move(
+                game_id=game.id,
+                ply=0,
+                uci="e2e4",
+                san="e4",
+                fen="fen",
+                white_clock=29.0,
+                black_clock=30.0,
+            ),
+        )
+        await session.on_game_message(
+            conn,
+            ws_schemas.GameEnd(
+                game_id=game.id,
+                result="1-0",
+                termination="time forfeit",
+                pgn="1. e4 1-0",
+            ),
+        )
+    finally:
+        await live.release(game.id)
+        connections.mark_offline(conn)
+
+    move = events.get_nowait()
+    assert isinstance(move, MoveEvent) and (move.ply, move.san) == (0, "e4")
+    end = events.get_nowait()
+    assert isinstance(end, GameEndEvent) and end.reason == "time forfeit"
+    refreshed = await Game.get(game.id)
+    assert refreshed is not None
+    assert (refreshed.status, refreshed.moves) == (GameStatus.ENDED, ["e4"])
+
+
+async def test_runner_abort_codes() -> None:
+    owner = await User(github_id=37, login="oli").insert()
+    known = await _playing_game(owner)
+    unknown = await _playing_game(owner)
+    conn = connections.mark_online(uuid4(), max_games=2)
+    live.go_live(known, conn)
+    live.go_live(unknown, conn)
+    try:
+        await session.on_game_message(
+            conn,
+            ws_schemas.GameAbort(
+                game_id=known.id,
+                code=ws_schemas.AbortCode.ENGINE_FAILED,
+                detail="White is not responsive",
+            ),
+        )
+        await session.on_game_message(
+            conn, ws_schemas.GameAbort(game_id=unknown.id, code="cosmic_rays")
+        )
+    finally:
+        connections.mark_offline(conn)
+
+    a = await Game.get(known.id)
+    b = await Game.get(unknown.id)
+    assert a is not None and b is not None
+    assert (a.status, a.abort_reason, a.reason) == (
+        GameStatus.ABORTED,
+        AbortReason.ENGINE_FAILED,
+        "White is not responsive",
+    )
+    assert (b.status, b.abort_reason, b.reason) == (
+        GameStatus.ABORTED,
+        None,
+        "cosmic rays",
+    )
+
+
+def test_every_abort_code_is_an_abort_reason() -> None:
+    assert {c.value for c in ws_schemas.AbortCode} <= {r.value for r in AbortReason}
+
+
+async def test_a_refused_game_goes_back_to_pending_until_the_runner_frees_a_slot() -> (
+    None
+):
+    owner = await User(github_id=38, login="pat").insert()
+    stopped = await _playing_game(owner)
+    refused = await _playing_game(owner)
+    conn = connections.mark_online(uuid4(), max_games=1)
+    live.go_live(refused, conn)
+    passes = await _passes(conn.runner_id)
+    try:
+        await session.on_game_message(
+            conn, ws_schemas.RefuseGame(game_id=refused.id, reason="runner at capacity")
+        )
+        await signals.drain()
+        assert conn.active_games == 0
+        assert passes == []
+
+        # The answer to the StopGame that left the runner busy.
+        await session.on_game_message(
+            conn,
+            ws_schemas.GameAbort(game_id=stopped.id, code=ws_schemas.AbortCode.STOPPED),
+        )
+        await signals.drain()
+        assert len(passes) == 1
+    finally:
+        connections.mark_offline(conn)
+
+    doc = await Game.get(refused.id)
+    assert doc is not None and doc.status == GameStatus.PENDING

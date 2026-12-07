@@ -1,4 +1,4 @@
-"""Game status changes, and persisting stream events."""
+"""Game status changes, and persisting what runners report."""
 
 import logging
 from collections.abc import Mapping
@@ -7,12 +7,12 @@ from uuid import UUID
 
 from beanie.operators import In
 from machineplay import schemas
-from machineplay.schemas import GameStatus
 
 from app import signals
 from app.documents import utcnow
 from app.games import live
-from app.games.models import AbortReason, Game, latest_score, score_at
+from app.games.models import AbortReason, Game, GameStatus, latest_score, score_at
+from app.streaming.schemas import GameEndEvent
 from app.streaming.streams import live_stream
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ def aborted(reason: AbortReason) -> dict[str, object]:
 
 async def finish_game(
     game_id: UUID,
-    event: schemas.GameEndEvent,
+    event: GameEndEvent,
     abort_reason: AbortReason | None = None,
 ) -> None:
     """Single terminal path, runner-reported or server-side, for a playing game.
@@ -96,10 +96,17 @@ async def abort_game(game_id: UUID, reason: AbortReason) -> None:
     logger.info("aborting game=%s (%s)", game_id, reason)
     await finish_game(
         game_id,
-        schemas.GameEndEvent(
-            result="*", pgn=None, status=GameStatus.ABORTED, reason=reason.text
-        ),
+        GameEndEvent(result="*", status=GameStatus.ABORTED, reason=reason.text),
         abort_reason=reason,
+    )
+
+
+async def unschedule(game_id: UUID) -> None:
+    """Back to PENDING: the runner refused the game, so it never started. Wakes
+    nothing; the runner's next game end does."""
+    await live.release(game_id)
+    await transition(
+        Game.id == game_id, from_=GameStatus.PLAYING, to=GameStatus.PENDING
     )
 
 
@@ -139,23 +146,11 @@ async def abort_orphan_games() -> None:
         logger.info("aborted %d orphan game(s) on startup", count)
 
 
-async def persist_event(
-    game_id: UUID,
-    event: schemas.FenEvent
-    | schemas.MoveEvent
-    | schemas.GameStartEvent
-    | schemas.EngineInfoEvent
-    | schemas.UciLogEvent,
-) -> None:
+async def persist_event(game_id: UUID, event: schemas.Snapshot | schemas.Move) -> None:
     update: dict[str, dict[str, object]] = {}
     match event:
-        case (
-            schemas.GameStartEvent() | schemas.EngineInfoEvent() | schemas.UciLogEvent()
-        ):
-            # Live-only; the UCI tail is saved when the game ends.
-            return
-        case schemas.FenEvent(
-            fen=fen, moves=moves, evals=evals, white_clock=wc, black_clock=bc
+        case schemas.Snapshot(
+            fen=fen, san=moves, evals=evals, white_clock=wc, black_clock=bc
         ):
             score = latest_score(evals)
             update["$set"] = {
@@ -166,7 +161,7 @@ async def persist_event(
                 "white_clock": wc,
                 "black_clock": bc,
             }
-        case schemas.MoveEvent(
+        case schemas.Move(
             san=san,
             fen=fen,
             ply=ply,
@@ -179,8 +174,7 @@ async def persist_event(
                 "evals": analysis.model_dump() if analysis else None,
             }
             update["$set"] = {"fen": fen, "white_clock": wc, "black_clock": bc}
-            # The event's ply counts the move itself.
-            if score := score_at(analysis, ply - 1):
+            if score := score_at(analysis, ply):
                 update["$set"]["score"] = score.model_dump()
 
     result = await Game.find_one(Game.id == game_id).update(update)

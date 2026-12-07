@@ -2,12 +2,11 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from beanie.operators import In, Or
-from machineplay import schemas
 
 from app.documents import ref_field, ref_id
 from app.engines.models import EngineVersion
 from app.exceptions import NotFoundError
-from app.games.models import Game, GameFields, GameSummary
+from app.games.models import Game, GameFields, GameStatus, GameSummary
 from app.games.schemas import GameDetailOut, GameOut
 from app.ratings import service as ratings
 from app.runners.models import Runner
@@ -51,15 +50,13 @@ async def recent_games(engine_ids: list[UUID], limit: int = 20) -> list[GameSumm
 async def list_games(limit: int) -> list[GameSummary]:
     """Every playing game, then the `limit` most recently finished ones."""
     playing = (
-        await Game.find(Game.status == schemas.GameStatus.PLAYING)
+        await Game.find(Game.status == GameStatus.PLAYING)
         .sort("-created_at")
         .project(GameSummary)
         .to_list()
     )
     finished = (
-        await Game.find(
-            In(Game.status, [schemas.GameStatus.ENDED, schemas.GameStatus.ABORTED])
-        )
+        await Game.find(In(Game.status, [GameStatus.ENDED, GameStatus.ABORTED]))
         .sort("-ended_at")
         .limit(limit)
         .project(GameSummary)

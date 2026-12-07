@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import chess
 from machineplay import play_protocol as protocol
-from machineplay.schemas import EngineInfoEvent, GameStatus, SearchInfo, UciLogEvent
+from machineplay.schemas import SearchInfo
 
 from app.documents import ref_field, unique_or_conflict, utcnow
 from app.exceptions import (
@@ -14,10 +14,12 @@ from app.exceptions import (
     InvalidError,
     NotFoundError,
 )
+from app.games.models import GameStatus
 from app.play import tables
 from app.play.models import HumanGame, Side
 from app.play.schemas import HumanGameOut, PlayEvent, PlayStateEvent
 from app.play.tables import Host, Table
+from app.streaming.schemas import EngineInfoEvent, UciLogEvent
 from app.users.models import User
 
 logger = logging.getLogger(__name__)

@@ -1,14 +1,13 @@
 from uuid import UUID
 
 from beanie.operators import In
-from machineplay.schemas import GameStatus
 
 from app.books.models import Book
 from app.documents import ref_field, ref_id
 from app.engines.models import EngineVersion
 from app.exceptions import NotFoundError
 from app.games import queries as game_queries
-from app.games.models import Game, GameSummary
+from app.games.models import Game, GameStatus, GameSummary
 from app.ratings import service as ratings
 from app.runners import connections
 from app.runners.models import Runner

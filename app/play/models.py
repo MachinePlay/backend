@@ -4,11 +4,12 @@ from uuid import UUID
 
 import chess
 from beanie import Link
-from machineplay.schemas import GameStatus, SearchInfo
+from machineplay.schemas import SearchInfo
 from pydantic import Field
 from pymongo import ASCENDING, IndexModel
 
 from app.documents import UUIDDocument, ref_id, utcnow
+from app.games.models import GameStatus
 from app.users.models import User
 
 type Side = Literal["white", "black"]

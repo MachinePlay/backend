@@ -24,11 +24,14 @@ async def host_session(ws: WebSocket) -> None:
     host = await play.connect_host(user, hello.name)
     logger.info("play host connected user=%s engine=%s", user.login, hello.name)
 
-    async def handle(message: protocol.HostMessage) -> None:
+    async def receive(text: str) -> bool:
+        if (message := protocol.parse_host(text)) is None:
+            return False
         await play.on_message(host, message)
+        return True
 
     try:
-        await app_ws.serve(ws, host.outbox, protocol.parse_host, handle)
+        await app_ws.serve(ws, host.outbox, receive)
         logger.info("play host disconnected user=%s", user.login)
     finally:
         await play.disconnect_host(host)

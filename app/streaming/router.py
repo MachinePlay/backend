@@ -3,10 +3,9 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from fastapi.sse import EventSourceResponse
-from machineplay import schemas
 
 from app.streaming import sse
-from app.streaming.schemas import LiveStreamEvent
+from app.streaming.schemas import GameStreamEvent, LiveStreamEvent
 
 router = APIRouter(tags=["Live streaming"])
 
@@ -15,9 +14,9 @@ router = APIRouter(tags=["Live streaming"])
     "/stream/game/{game_id}",
     response_class=EventSourceResponse,
     # Puts the event type in OpenAPI for the generated TS client.
-    responses={200: {"model": schemas.GameStreamEvent}},
+    responses={200: {"model": GameStreamEvent}},
 )
-async def sse_stream(game_id: UUID) -> AsyncIterable[schemas.GameStreamEvent]:
+async def sse_stream(game_id: UUID) -> AsyncIterable[GameStreamEvent]:
     async for event in sse.game_event_stream(game_id):
         yield event
 

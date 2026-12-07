@@ -2,10 +2,12 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from machineplay.schemas import EngineInfoEvent, GameStatus, SearchInfo, UciLogEvent
+from machineplay.schemas import SearchInfo
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.games.models import GameStatus
 from app.play.models import Side
+from app.streaming.schemas import EngineInfoEvent, UciLogEvent
 
 
 class HumanGameOut(BaseModel):

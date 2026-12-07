@@ -5,11 +5,18 @@ import logging
 from collections import deque
 from uuid import UUID
 
-from machineplay import schemas
-from machineplay.schemas import GameStatus
+from machineplay.schemas import UciLine
 
 from app.exceptions import NotFoundError
-from app.games.models import Game
+from app.games.models import Game, GameStatus
+from app.streaming.schemas import (
+    EngineInfoEvent,
+    GameEndEvent,
+    GameStartEvent,
+    GameStreamEvent,
+    UciLogEvent,
+    snapshot_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +50,7 @@ class Broadcast[T]:
                 logger.warning("%s queue full, dropping event", self._label)
 
 
-class LiveGame(Broadcast[schemas.GameStreamEvent]):
+class LiveGame(Broadcast[GameStreamEvent]):
     # A ring buffer: an engine can print per node.
     UCI_TAIL = 100
 
@@ -51,17 +58,17 @@ class LiveGame(Broadcast[schemas.GameStreamEvent]):
         super().__init__(label=f"game={game_id}", maxsize=256)
         self.game_id = game_id
         self.runner_id = runner_id
-        self.uci_lines: deque[schemas.UciLine] = deque(maxlen=self.UCI_TAIL)
+        self.uci_lines: deque[UciLine] = deque(maxlen=self.UCI_TAIL)
 
-    def broadcast(self, event: schemas.GameStreamEvent) -> None:
-        if isinstance(event, schemas.UciLogEvent):
+    def broadcast(self, event: GameStreamEvent) -> None:
+        if isinstance(event, UciLogEvent):
             self.uci_lines.extend(event.lines)
         self._publish(event)
 
 
-class LiveStream(Broadcast[tuple[UUID, schemas.GameStreamEvent]]):
+class LiveStream(Broadcast[tuple[UUID, GameStreamEvent]]):
     """The home page's feed of up to LIMIT live games. When one is dropped,
-    another playing game is promoted with a snapshot FenEvent."""
+    another playing game is promoted with a snapshot."""
 
     LIMIT = 8
 
@@ -69,16 +76,14 @@ class LiveStream(Broadcast[tuple[UUID, schemas.GameStreamEvent]]):
         super().__init__(label="live stream", maxsize=512)
         self.tracked: set[UUID] = set()
 
-    def broadcast(self, game_id: UUID, event: schemas.GameStreamEvent) -> None:
+    def broadcast(self, game_id: UUID, event: GameStreamEvent) -> None:
         # The home page shows only boards and clocks.
-        if isinstance(event, schemas.EngineInfoEvent | schemas.UciLogEvent):
+        if isinstance(event, EngineInfoEvent | UciLogEvent):
             return
         # Any game's end: a subscriber may know it from the initial /game fetch.
-        if game_id in self.tracked or isinstance(event, schemas.GameEndEvent):
+        if game_id in self.tracked or isinstance(event, GameEndEvent):
             self._publish((game_id, event))
-        elif (
-            isinstance(event, schemas.GameStartEvent) and len(self.tracked) < self.LIMIT
-        ):
+        elif isinstance(event, GameStartEvent) and len(self.tracked) < self.LIMIT:
             self.tracked.add(game_id)
             self._publish((game_id, event))
 
@@ -95,7 +100,7 @@ class LiveStream(Broadcast[tuple[UUID, schemas.GameStreamEvent]]):
             if doc is None or doc.status != GameStatus.PLAYING or gid in self.tracked:
                 continue
             self.tracked.add(gid)
-            self._publish((gid, doc.snapshot_event()))
+            self._publish((gid, snapshot_event(doc)))
             return
 
 

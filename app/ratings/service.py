@@ -11,7 +11,6 @@ from typing import Any
 from uuid import UUID
 
 from beanie import Link
-from machineplay.schemas import GameStatus
 from pydantic import BaseModel, Field
 from pymongo import UpdateOne
 
@@ -19,7 +18,7 @@ from app import signals
 from app.documents import ref_id, utcnow
 from app.engines.models import EngineVersion
 from app.fields import TimeControl
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.ratings import glicko2
 from app.ratings.models import Rating, RatingCategory, RatingChange
 

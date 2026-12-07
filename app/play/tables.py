@@ -7,9 +7,10 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 from machineplay import play_protocol as protocol
-from machineplay.schemas import EngineInfoEvent, UciLine, UciLogEvent
+from machineplay.schemas import UciLine
 
 from app.play.schemas import PlayEvent
+from app.streaming.schemas import EngineInfoEvent, UciLogEvent
 from app.streaming.streams import Broadcast
 from app.ws import Outbox
 

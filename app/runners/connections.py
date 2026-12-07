@@ -6,7 +6,7 @@ from uuid import UUID
 from machineplay import schemas
 
 from app.exceptions import RunnerUnavailableError
-from app.runners.schemas import RunnerLiveEvent
+from app.runners.schemas import RunnerLiveEvent, RunnerTelemetry
 from app.streaming.streams import Broadcast
 from app.ws import Outbox
 
@@ -28,9 +28,9 @@ class RunnerConnection:
     def __init__(self, runner_id: UUID, max_games: int):
         self.runner_id = runner_id
         self.max_games = max_games
-        self.outbox: Outbox[schemas.ServerCommand] = Outbox()
+        self.outbox: Outbox[schemas.BackendMessage] = Outbox()
         self._game_ids: set[UUID] = set()
-        self.latest_telemetry: schemas.Telemetry | None = None
+        self.latest_telemetry: RunnerTelemetry | None = None
 
     @property
     def active_games(self) -> int:
@@ -51,7 +51,7 @@ class RunnerConnection:
     def game_ids(self) -> list[UUID]:
         return list(self._game_ids)
 
-    def update_telemetry(self, telemetry: schemas.Telemetry) -> None:
+    def update_telemetry(self, telemetry: RunnerTelemetry) -> None:
         self.latest_telemetry = telemetry
 
 

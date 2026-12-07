@@ -7,19 +7,20 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
-from beanie.operators import In
+from beanie.operators import In, NotIn
 from machineplay import schemas
-from machineplay.schemas import GameStatus
 
 from app import signals
 from app.documents import ref_field, utcnow
 from app.engines.models import EngineVersion
 from app.exceptions import RunnerUnavailableError
 from app.games import lifecycle, live
-from app.games.models import AbortReason, Game
+from app.games.models import AbortReason, Game, GameStatus
 from app.ratings import service as ratings
 from app.runners import connections
 from app.runners.connections import RunnerConnection
+from app.streaming.schemas import GameStartEvent
+from app.streaming.streams import game_registry, live_stream
 from app.tournaments.models import Tournament, TournamentStatus
 
 logger = logging.getLogger(__name__)
@@ -30,17 +31,18 @@ def _start_command(
 ) -> schemas.StartGame:
     return schemas.StartGame(
         game_id=doc.id,
-        white=schemas.EngineConfig(
+        white=schemas.EngineImage(
             name=doc.white_name,
             repository=white_version.image_repository,
             digest=white_version.image_digest,
         ),
-        black=schemas.EngineConfig(
+        black=schemas.EngineImage(
             name=doc.black_name,
             repository=black_version.image_repository,
             digest=black_version.image_digest,
         ),
-        tc=doc.tc,
+        base=doc.tc.base,
+        increment=doc.tc.inc,
         opening=list(doc.opening_moves),
     )
 
@@ -90,7 +92,16 @@ async def schedule_game(
             raise RunnerUnavailableError(
                 "runner went offline", details={"runner_id": str(runner.runner_id)}
             )
+        if not runner.is_playing(doc.id):
+            # Refused or ended during the transition; a no-op for the latter.
+            await lifecycle.transition(
+                Game.id == doc.id, from_=GameStatus.PLAYING, to=GameStatus.PENDING
+            )
+            return
         playing = True
+        start = GameStartEvent(white_name=doc.white_name, black_name=doc.black_name)
+        game_registry.get_game(doc.id).broadcast(start)
+        live_stream.broadcast(doc.id, start)
     finally:
         if not playing:
             await live.release(doc.id)
@@ -124,10 +135,14 @@ async def _fill(
     conn: RunnerConnection, *queue: Mapping[str, Any] | bool, order: list[str]
 ) -> None:
     """Schedule the PENDING games matching `queue`, in `order`, until the
-    runner is full. Limited: thousands may be pending."""
+    runner is full. Limited: thousands may be pending. Each game is tried once
+    per pass, so one the runner refuses waits for the next wake-up."""
+    tried: list[UUID] = []
     while not conn.is_full():
         pending = (
-            await Game.find(Game.status == GameStatus.PENDING, *queue)
+            await Game.find(
+                Game.status == GameStatus.PENDING, NotIn(Game.id, tried), *queue
+            )
             .sort(*order)
             .limit(conn.max_games - conn.active_games)
             .to_list()
@@ -145,6 +160,7 @@ async def _fill(
                     Game.id == doc.id, reason=AbortReason.ENGINE_VERSION_MISSING
                 )
                 continue
+            tried.append(doc.id)
             try:
                 await schedule_game(doc, conn, wv, bv)
             except RunnerUnavailableError:

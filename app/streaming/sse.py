@@ -5,17 +5,24 @@ import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
 
-from machineplay import schemas
-
 from app.exceptions import NotFoundError
 from app.games.models import Game
-from app.streaming.schemas import LiveStreamEvent
+from app.streaming.schemas import (
+    GameEndEvent,
+    GameStartEvent,
+    GameStreamEvent,
+    LiveStreamEvent,
+    MoveEvent,
+    SnapshotEvent,
+    UciLogEvent,
+    snapshot_event,
+)
 from app.streaming.streams import game_registry, live_stream
 
 logger = logging.getLogger(__name__)
 
 
-async def game_event_stream(game_id: UUID) -> AsyncIterator[schemas.GameStreamEvent]:
+async def game_event_stream(game_id: UUID) -> AsyncIterator[GameStreamEvent]:
     """Snapshot, then live events."""
     try:
         game = game_registry.get_game(game_id)
@@ -24,7 +31,7 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[schemas.GameStreamEv
         doc = await Game.get(game_id)
         if doc is None:
             raise
-        yield schemas.GameEndEvent(result=doc.result, pgn=doc.pgn)
+        yield GameEndEvent(result=doc.result, pgn=doc.pgn)
         return
 
     q = game.subscribe()
@@ -35,21 +42,21 @@ async def game_event_stream(game_id: UUID) -> AsyncIterator[schemas.GameStreamEv
         snapshot_ply = -1
         if doc is not None:
             snapshot_ply = len(doc.moves)
-            yield doc.snapshot_event()
+            yield snapshot_event(doc)
         if game.uci_lines:
-            yield schemas.UciLogEvent(lines=list(game.uci_lines))
+            yield UciLogEvent(lines=list(game.uci_lines))
 
         while True:
             event = await q.get()
             match event:
-                case schemas.GameStartEvent() if snapshot_ply >= 0:
+                case GameStartEvent() if snapshot_ply >= 0:
                     continue
-                case schemas.MoveEvent(ply=ply) if ply <= snapshot_ply:
+                case MoveEvent(ply=ply) if ply < snapshot_ply:
                     continue
-                case schemas.FenEvent(ply=ply) if ply <= snapshot_ply:
+                case SnapshotEvent(ply=ply) if ply <= snapshot_ply:
                     continue
             yield event
-            if isinstance(event, schemas.GameEndEvent):
+            if isinstance(event, GameEndEvent):
                 return
     except asyncio.CancelledError:
         logger.info("SSE cancelled game=%s", game_id)

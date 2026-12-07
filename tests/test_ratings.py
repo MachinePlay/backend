@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from machineplay.schemas import GameEndEvent, GameStatus
 
 from app import signals
 from app.auth.tokens import mint_token
@@ -11,13 +10,14 @@ from app.documents import ref_field, ref_id
 from app.engines import queries as engine_queries
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.main import app
 from app.ratings import glicko2, service as ratings
 from app.ratings.models import Rating, RatingCategory
 from app.runners import connections, dispatch
 from app.runners.models import Runner
 from app.streaming import streams
+from app.streaming.schemas import GameEndEvent
 from app.tournaments import queries as tournament_queries
 from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry

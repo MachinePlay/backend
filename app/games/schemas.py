@@ -1,13 +1,13 @@
 from datetime import datetime
 from uuid import UUID
 
-from machineplay.schemas import GameStatus, SearchInfo, UciLine
+from machineplay.schemas import SearchInfo, UciLine
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.books import service as books
 from app.config import settings
 from app.fields import PlayableTimeControl
-from app.games.models import Score
+from app.games.models import GameStatus, Score
 from app.ratings.models import Rating, RatingChange
 
 

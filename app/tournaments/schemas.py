@@ -2,12 +2,12 @@ from datetime import datetime
 from typing import Annotated, Self
 from uuid import UUID
 
-from machineplay.schemas import GameStatus
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.books import service as books
 from app.config import settings
 from app.fields import PlayableTimeControl, stripped
+from app.games.models import GameStatus
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
 from app.tournaments.models import TournamentFormat, TournamentStatus

@@ -1,12 +1,11 @@
 from typing import Any
 from uuid import UUID, uuid4
 
-from machineplay.schemas import GameEndEvent
-
 from app import signals
 from app.engines.models import Engine, EngineVersion
 from app.games import lifecycle
 from app.games.models import Game
+from app.streaming.schemas import GameEndEvent
 from app.tournaments import service as tournaments
 from app.tournaments.models import Tournament
 from app.tournaments.schemas import TournamentCreateRequest

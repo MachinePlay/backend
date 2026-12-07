@@ -5,11 +5,9 @@ from datetime import datetime
 from typing import Any
 from xml.sax.saxutils import escape
 
-from machineplay.schemas import GameStatus
-
 from app.engines.models import Engine, EngineVersion
 from app.exceptions import NotFoundError
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.runners.models import Runner
 from app.tournaments.models import Tournament
 from app.users.models import User

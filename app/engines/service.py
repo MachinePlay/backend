@@ -5,7 +5,6 @@ from contextlib import AbstractContextManager, suppress
 from uuid import UUID
 
 from beanie.operators import And, In, Or
-from machineplay.schemas import GameStatus
 from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
@@ -19,7 +18,7 @@ from app.engines.schemas import (
 )
 from app.exceptions import ConflictError, ForbiddenError, InvalidError, NotFoundError
 from app.games import queries as game_queries
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.registry import service as registry
 from app.users.models import User
 

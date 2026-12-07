@@ -7,14 +7,13 @@ from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient, Response
 from itsdangerous import TimestampSigner
-from machineplay.schemas import GameStatus
 
 from app.auth.tokens import mint_token
 from app.config import settings
 from app.documents import ref_field, utcnow
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.main import app
 from app.ratings.models import RatingChange
 from app.users.models import User

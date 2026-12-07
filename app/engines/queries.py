@@ -4,14 +4,13 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 from beanie.operators import In, Or
-from machineplay.schemas import GameStatus
 
 from app.documents import ref_field, utcnow
 from app.engines.models import Engine, EngineVersion
 from app.engines.schemas import EngineDetailOut, EngineOut, EngineVersionOut
 from app.fields import TimeControl
 from app.games import queries as game_queries
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.ratings import service as ratings
 from app.ratings.models import Rating, RatingCategory
 

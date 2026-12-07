@@ -5,10 +5,9 @@ from uuid import UUID
 import chess
 import chess.svg
 import resvg_py
-from machineplay.schemas import GameStatus
 
 from app.exceptions import NotFoundError
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 
 SIZE = 600
 # The site's board (frontend README).

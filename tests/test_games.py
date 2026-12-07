@@ -11,11 +11,12 @@ from app.documents import utcnow
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
 from app.games import service as games
-from app.games.models import Game, Score
+from app.games.models import Game, GameStatus, Score
 from app.main import app
 from app.runners import connections, dispatch
 from app.runners.models import Runner
 from app.streaming import streams
+from app.streaming.schemas import GameEndEvent
 from app.tournaments.models import Tournament, TournamentFormat
 from app.users.models import User
 from tests import factories
@@ -128,7 +129,7 @@ async def _start(
     return resp
 
 
-async def _status(game_id: object) -> ws_schemas.GameStatus:
+async def _status(game_id: object) -> GameStatus:
     doc = await Game.get(game_id)
     assert doc is not None
     return doc.status
@@ -148,12 +149,12 @@ async def test_start_game_queues_and_the_runner_starts_it() -> None:
         assert doc.runner_id == conn.runner_id
         assert doc.white_version_id == version.id
         assert doc.black_version_id == version.id
-        assert doc.status == ws_schemas.GameStatus.PLAYING
+        assert doc.status == GameStatus.PLAYING
 
         assert conn.active_games == 1
         cmd = conn.outbox.get_nowait()
         assert isinstance(cmd, ws_schemas.StartGame)
-        assert cmd.tc == "10+0.1"
+        assert (cmd.base, cmd.increment) == (10, 0.1)
     finally:
         _cleanup(conn)
 
@@ -163,14 +164,14 @@ async def test_a_game_is_pending_until_scheduled() -> None:
     doc = await games.build_game(
         engine, engine, version, version, tc=TimeControl("10+0.1"), creator=user
     ).insert()
-    assert doc.status == ws_schemas.GameStatus.PENDING
-    assert await _status(doc.id) == ws_schemas.GameStatus.PENDING
+    assert doc.status == GameStatus.PENDING
+    assert await _status(doc.id) == GameStatus.PENDING
 
     conn = connections.mark_online(uuid4(), max_games=1)
     try:
         await dispatch.schedule_game(doc, conn, version, version)
         assert conn.active_games == 1
-        assert await _status(doc.id) == ws_schemas.GameStatus.PLAYING
+        assert await _status(doc.id) == GameStatus.PLAYING
     finally:
         _cleanup(conn)
 
@@ -184,13 +185,13 @@ async def test_a_game_on_a_full_runner_waits_for_a_slot() -> None:
             resp = await _start(client, headers, engine, conn.runner_id)
         assert resp.status_code == 200
         waiting = resp.json()["id"]
-        assert await _status(waiting) == ws_schemas.GameStatus.PENDING
+        assert await _status(waiting) == GameStatus.PENDING
 
         await factories.finish_game(
             UUID(first["id"]),
-            ws_schemas.GameEndEvent(result="1-0", status=ws_schemas.GameStatus.ENDED),
+            GameEndEvent(result="1-0", status=GameStatus.ENDED),
         )
-        assert await _status(waiting) == ws_schemas.GameStatus.PLAYING
+        assert await _status(waiting) == GameStatus.PLAYING
     finally:
         _cleanup(conn)
 
@@ -213,7 +214,7 @@ async def test_a_game_queued_before_its_runner_connected_starts_on_connect() -> 
     dispatch.start_worker(conn)
     try:
         await signals.drain()
-        assert await _status(doc.id) == ws_schemas.GameStatus.PLAYING
+        assert await _status(doc.id) == GameStatus.PLAYING
     finally:
         _cleanup(conn)
 
@@ -260,7 +261,7 @@ async def test_cancel_game_aborts_and_tells_runner() -> None:
 
             doc = await Game.get(game_id)
             assert doc is not None
-            assert doc.status == ws_schemas.GameStatus.ABORTED
+            assert doc.status == GameStatus.ABORTED
             assert doc.reason == "cancelled"
             # Slot freed and the runner was told to kill the game.
             assert conn.active_games == 0
@@ -287,7 +288,7 @@ async def test_cancel_a_waiting_game() -> None:
         assert resp.status_code == 204
         doc = await Game.get(game_id)
         assert doc is not None
-        assert (doc.status, doc.reason) == (ws_schemas.GameStatus.ABORTED, "cancelled")
+        assert (doc.status, doc.reason) == (GameStatus.ABORTED, "cancelled")
         assert conn.outbox.empty()
     finally:
         _cleanup(conn)
@@ -388,7 +389,7 @@ async def test_game_list_names_the_tournament_and_carries_the_latest_score() -> 
     await factories.game(
         engine,
         tournament=tour,
-        status=ws_schemas.GameStatus.PLAYING,
+        status=GameStatus.PLAYING,
         moves=["e4", "e5", "Nf3"],
         score=Score(cp=-50),
         evals=[SearchInfo(score_cp=30), SearchInfo(score_cp=50), None],
@@ -408,14 +409,14 @@ async def test_game_list_names_the_tournament_and_carries_the_latest_score() -> 
 async def test_game_list_keeps_playing_games_behind_a_pending_backlog() -> None:
     _, _, engine, _ = await _setup()
 
-    def game(status: ws_schemas.GameStatus, **kw: object) -> Game:
+    def game(status: GameStatus, **kw: object) -> Game:
         return factories.game(engine, status=status, **kw)
 
-    playing = await game(ws_schemas.GameStatus.PLAYING).insert()
-    await game(ws_schemas.GameStatus.ENDED, ended_at=utcnow()).insert()
-    new = await game(ws_schemas.GameStatus.ABORTED, ended_at=utcnow()).insert()
+    playing = await game(GameStatus.PLAYING).insert()
+    await game(GameStatus.ENDED, ended_at=utcnow()).insert()
+    new = await game(GameStatus.ABORTED, ended_at=utcnow()).insert()
     for _ in range(5):
-        await game(ws_schemas.GameStatus.PENDING).insert()
+        await game(GameStatus.PENDING).insert()
 
     async with _client() as client:
         rows = (await client.get("/game", params={"limit": 1})).json()

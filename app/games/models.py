@@ -4,7 +4,7 @@ from typing import ClassVar
 from uuid import UUID
 
 from beanie import Link
-from machineplay.schemas import FenEvent, GameStatus, SearchInfo, UciLine
+from machineplay.schemas import SearchInfo, UciLine
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
@@ -17,6 +17,13 @@ from app.tournaments.models import Tournament
 from app.users.models import User
 
 
+class GameStatus(StrEnum):
+    PENDING = "pending"
+    PLAYING = "playing"
+    ENDED = "ended"
+    ABORTED = "aborted"
+
+
 class Score(BaseModel):
     """An eval in White's frame: exactly one of `cp` and `mate` is set."""
 
@@ -25,7 +32,7 @@ class Score(BaseModel):
 
 
 class AbortReason(StrEnum):
-    """Why the backend aborted a game. Runners report theirs only as text."""
+    """Why a game was aborted. The runner's are its `AbortCode`s."""
 
     CANCELLED = auto()
     TOURNAMENT_CANCELLED = auto()
@@ -33,6 +40,12 @@ class AbortReason(StrEnum):
     ENGINE_VERSION_MISSING = auto()
     RUNNER_DISCONNECTED = auto()
     BACKEND_RESTARTED = auto()
+    STOPPED = auto()
+    INVALID_OPENING = auto()
+    IMAGE_PULL_FAILED = auto()
+    WALLCLOCK_TIMEOUT = auto()
+    ENGINE_FAILED = auto()
+    RUNNER_ERROR = auto()
 
     @property
     def retryable(self) -> bool:
@@ -94,7 +107,7 @@ class GameFields(BaseModel):
     result: str | None = None
     # "time forfeit", "cancelled", "runner disconnected", …; None for a plain finish.
     reason: str | None = None
-    # Set with `reason` when the backend aborted the game.
+    # Set with `reason` for an abort; None for a runner's unknown code.
     abort_reason: AbortReason | None = None
     moves: list[str] = Field(default_factory=list)
     # The latest scored entry of `evals`, stored so lists needn't load them.
@@ -153,22 +166,6 @@ class Game(UUIDDocument, GameFields):
     # The live stream carries the full UCI transcript; only this tail is kept.
     uci_tail: list[UciLine] = Field(default_factory=list)
     pgn: str | None = None
-
-    def snapshot_event(self) -> FenEvent:
-        """The full current state, for bootstrapping a subscriber."""
-        return FenEvent(
-            fen=self.fen,
-            ply=len(self.moves),
-            white_name=self.white_name,
-            black_name=self.black_name,
-            moves=self.moves,
-            evals=self.evals,
-            white_clock=self.white_clock,
-            black_clock=self.black_clock,
-            result=self.result,
-            status=self.status,
-            game_id=self.id,
-        )
 
     class Settings:
         # Side indexes cover the engine game stats, the runner one its game

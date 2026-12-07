@@ -2,11 +2,17 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from machineplay.schemas import HardwareInfo, Telemetry
+from machineplay.schemas import HardwareInfo
 from pydantic import BaseModel
 
 from app.fields import Description, stripped
 from app.games.schemas import GameOut
+
+
+class RunnerTelemetry(BaseModel):
+    cpu_percent: float
+    ram_used_bytes: int
+    ram_percent: float
 
 
 class RunnerOut(BaseModel):
@@ -21,7 +27,7 @@ class RunnerOut(BaseModel):
     last_seen_at: datetime | None = None
     # `telemetry` is the last live sample, present only while online.
     hardware: HardwareInfo | None = None
-    telemetry: Telemetry | None = None
+    telemetry: RunnerTelemetry | None = None
     games_played: int = 0
 
 
@@ -37,7 +43,7 @@ class RunnerLiveEvent(BaseModel):
     runner_id: UUID
     online: bool
     active_games: int
-    telemetry: Telemetry | None = None
+    telemetry: RunnerTelemetry | None = None
 
 
 class RunnerUpdateRequest(BaseModel):

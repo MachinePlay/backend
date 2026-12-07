@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 from itsdangerous import TimestampSigner
-from machineplay.schemas import GameEndEvent, GameStatus, StopGame
+from machineplay.schemas import StopGame
 
 from app.auth.models import ApiToken
 from app.auth.tokens import mint_token
@@ -13,11 +13,12 @@ from app.documents import ref_field
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
 from app.games import service as games
-from app.games.models import Game
+from app.games.models import Game, GameStatus
 from app.main import app
 from app.runners import connections, dispatch
 from app.runners.models import Runner
 from app.streaming import streams
+from app.streaming.schemas import GameEndEvent
 from app.tournaments.models import Tournament, TournamentFormat, TournamentStatus
 from app.tournaments.schemas import TournamentCreateRequest, TournamentEntry
 from app.users.deletion import DELETED_LOGIN, REASON

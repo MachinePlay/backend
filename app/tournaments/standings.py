@@ -145,8 +145,7 @@ def compute_standings(
 
 
 def estimate_game_seconds(tc: TimeControl) -> float:
-    """Crude wallclock per game: both sides spend most of their budget.
-    Mirrored in the frontend's `src/tc.ts`."""
+    """Crude wallclock per game: both sides spend most of their budget."""
     return 2 * (tc.base + ETA_MOVES_PER_SIDE * tc.inc) + ETA_STARTUP_SECONDS
 
 

@@ -13,6 +13,7 @@ from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
 from app.ratings.models import RatingChange
 from app.runners.models import Runner
+from app.schemas import ResponseModel
 from app.tournaments.models import Tournament
 from app.users.models import User
 
@@ -24,7 +25,7 @@ class GameStatus(StrEnum):
     ABORTED = "aborted"
 
 
-class Score(BaseModel):
+class Score(ResponseModel):
     """An eval in White's frame: exactly one of `cp` and `mate` is set."""
 
     cp: int | None = None

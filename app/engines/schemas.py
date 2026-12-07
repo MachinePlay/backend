@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 from app.fields import Description, matching, stripped
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
+from app.schemas import ResponseModel
 
 MAX_TAGS = 10
 
@@ -62,7 +63,7 @@ Digest = Annotated[
 ]
 
 
-class EngineOut(BaseModel):
+class EngineOut(ResponseModel):
     id: UUID
     name: str
     description: str
@@ -71,8 +72,8 @@ class EngineOut(BaseModel):
     created_at: datetime
     version_count: int = 0
     # The latest version's, and how far each moved in the last 7 days.
-    ratings: dict[RatingCategory, Rating] = {}
-    week_delta: dict[RatingCategory, float] = {}
+    ratings: dict[RatingCategory, Rating] = Field(default_factory=dict)
+    week_delta: dict[RatingCategory, float] = Field(default_factory=dict)
     # Finished games, across all versions.
     games_played: int = 0
     wins: int = 0
@@ -82,7 +83,7 @@ class EngineOut(BaseModel):
     last_game_at: datetime | None = None
 
 
-class EngineVersionOut(BaseModel):
+class EngineVersionOut(ResponseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -122,7 +123,7 @@ class EngineRegisterRequest(BaseModel):
     size_bytes: int = Field(default=0, ge=0, le=2**40)
 
 
-class EngineRegisterResponse(BaseModel):
+class EngineRegisterResponse(ResponseModel):
     engine_id: UUID
     name: str
     owner_login: str

@@ -3,8 +3,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.schemas import ResponseModel
 
-class PendingSignupOut(BaseModel):
+
+class PendingSignupOut(ResponseModel):
     """The in-progress GitHub signup waiting for the user to pick a handle."""
 
     suggested_login: str
@@ -16,13 +18,13 @@ class RegisterRequest(BaseModel):
     login: str
 
 
-class HandleCheckOut(BaseModel):
+class HandleCheckOut(ResponseModel):
     available: bool
     # Why not, when it isn't.
     reason: str | None = None
 
 
-class ApiTokenOut(BaseModel):
+class ApiTokenOut(ResponseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -31,5 +33,5 @@ class ApiTokenOut(BaseModel):
     last_used_at: datetime | None
 
 
-class TokenOut(BaseModel):
+class TokenOut(ResponseModel):
     token: str

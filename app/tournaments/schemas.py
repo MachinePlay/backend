@@ -10,6 +10,7 @@ from app.fields import PlayableTimeControl, stripped
 from app.games.models import GameStatus
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
+from app.schemas import ResponseModel
 from app.tournaments.models import TournamentFormat, TournamentStatus
 
 # Capped on total games, since round-robin pairings grow quadratically. A
@@ -64,7 +65,7 @@ class TournamentCreateRequest(BaseModel):
         return self
 
 
-class TournamentParticipantOut(BaseModel):
+class TournamentParticipantOut(ResponseModel):
     model_config = ConfigDict(from_attributes=True)
 
     engine_id: UUID
@@ -73,7 +74,7 @@ class TournamentParticipantOut(BaseModel):
     version_name: str
 
 
-class StandingRow(BaseModel):
+class StandingRow(ResponseModel):
     """One participant's tally over the finished games, keyed by version_id."""
 
     engine_id: UUID
@@ -90,7 +91,7 @@ class StandingRow(BaseModel):
     rating_delta: float | None = None
 
 
-class TournamentOut(BaseModel):
+class TournamentOut(ResponseModel):
     """List-view summary: metadata plus game-progress counts."""
 
     id: UUID
@@ -109,7 +110,7 @@ class TournamentOut(BaseModel):
     ended_at: datetime | None = None
 
 
-class TournamentGameRow(BaseModel):
+class TournamentGameRow(ResponseModel):
     """One row of the pairings list: no moves, pgn or fen, since a tournament
     runs to thousands of games and the page polls."""
 
@@ -129,14 +130,14 @@ class TournamentGameRow(BaseModel):
     ended_at: datetime | None
 
 
-class TournamentGamesOut(BaseModel):
+class TournamentGamesOut(ResponseModel):
     """A page of the pairings list, plus how many match the status filter."""
 
     games: list[TournamentGameRow]
     total: int
 
 
-class TournamentProgress(BaseModel):
+class TournamentProgress(ResponseModel):
     """How many of the tournament's games sit in each state."""
 
     total: int
@@ -146,7 +147,7 @@ class TournamentProgress(BaseModel):
     aborted: int
 
 
-class TournamentDetailOut(BaseModel):
+class TournamentDetailOut(ResponseModel):
     id: UUID
     name: str
     format: TournamentFormat

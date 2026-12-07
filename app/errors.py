@@ -6,21 +6,22 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import Field
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.exceptions import AppException, InvalidError, NotFoundError
+from app.schemas import ResponseModel
 
 
-class ErrorBody(BaseModel):
+class ErrorBody(ResponseModel):
     code: str
     message: str
     # For `invalid_request`, each rejected field and why.
-    details: dict[str, Any] = {}
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
-class ErrorOut(BaseModel):
+class ErrorOut(ResponseModel):
     error: ErrorBody
 
 

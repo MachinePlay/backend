@@ -1,7 +1,7 @@
-from pydantic import BaseModel
+from app.schemas import ResponseModel
 
 
-class BookOut(BaseModel):
+class BookOut(ResponseModel):
     """One opening book in the catalog; `lines` is a count."""
 
     slug: str

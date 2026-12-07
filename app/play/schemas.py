@@ -7,10 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.games.models import GameStatus
 from app.play.models import Side
+from app.schemas import ResponseModel
 from app.streaming.schemas import EngineInfoEvent, UciLogEvent
 
 
-class HumanGameOut(BaseModel):
+class HumanGameOut(ResponseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -32,7 +33,7 @@ class HumanGameOut(BaseModel):
     error: str | None = None
 
 
-class PlayStateEvent(BaseModel):
+class PlayStateEvent(ResponseModel):
     """The whole game, sent on every change."""
 
     type: Literal["state"] = "state"
@@ -54,5 +55,5 @@ class NewGameRequest(BaseModel):
     human_side: Side
 
 
-class NewGameResponse(BaseModel):
+class NewGameResponse(ResponseModel):
     id: UUID

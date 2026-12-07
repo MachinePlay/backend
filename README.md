@@ -41,6 +41,7 @@ has whichever of these it needs:
 
 - `models.py`: Beanie documents and their embedded models.
 - `schemas.py`: request and response bodies, including the rules for each field.
+  Response bodies subclass `app.schemas.ResponseModel`.
 - `queries.py`: reads only.
 - `service.py`, or files named for what they do: everything else.
 - `router.py`: HTTP routes, no logic. `app/main.py` includes each router.

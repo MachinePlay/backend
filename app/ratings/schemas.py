@@ -1,5 +1,5 @@
-from pydantic import BaseModel
+from app.schemas import ResponseModel
 
 
-class RebuildRatingsOut(BaseModel):
+class RebuildRatingsOut(ResponseModel):
     games: int

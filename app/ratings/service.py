@@ -31,12 +31,13 @@ SCORES = {"1-0": glicko2.WIN, "1/2-1/2": glicko2.DRAW, "0-1": glicko2.LOSS}
 
 # Lichess's base + 40*inc estimate, with cut-offs scaled down to engine speeds
 # so each of the frontend's TC presets has a category to land in.
+CATEGORY_MOVES = 40
 BULLET_UNDER_SECONDS = 60
 BLITZ_UNDER_SECONDS = 300
 
 
 def category(tc: TimeControl) -> RatingCategory:
-    estimate = tc.base + 40 * tc.inc
+    estimate = tc.base + CATEGORY_MOVES * tc.inc
     if estimate < BULLET_UNDER_SECONDS:
         return RatingCategory.BULLET
     if estimate < BLITZ_UNDER_SECONDS:

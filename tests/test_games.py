@@ -411,6 +411,7 @@ async def test_game_list_names_the_tournament_and_carries_the_latest_score() -> 
 
     assert row["tournament_name"] == "Winter Open"
     assert row["score"] == {"cp": -50, "mate": None}
+    assert row["rating_category"] == "bullet"
     assert not {"evals", "uci_tail", "pgn"} & row.keys()
 
 

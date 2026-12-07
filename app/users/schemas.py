@@ -1,14 +1,15 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import ConfigDict
 
 from app.engines.schemas import EngineOut
 from app.games.schemas import GameOut
 from app.runners.schemas import RunnerOut
+from app.schemas import ResponseModel
 
 
-class UserOut(BaseModel):
+class UserOut(ResponseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -20,7 +21,7 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
-class UserProfileOut(BaseModel):
+class UserProfileOut(ResponseModel):
     """Public profile: the user plus their engines and those engines' games."""
 
     login: str

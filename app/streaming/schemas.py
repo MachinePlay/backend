@@ -5,18 +5,19 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from machineplay.schemas import SearchInfo, UciLine
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app.games.models import Game, GameStatus
+from app.schemas import ResponseModel
 
 
-class GameStartEvent(BaseModel):
+class GameStartEvent(ResponseModel):
     type: Literal["game_start"] = "game_start"
     white_name: str
     black_name: str
 
 
-class SnapshotEvent(BaseModel):
+class SnapshotEvent(ResponseModel):
     type: Literal["snapshot"] = "snapshot"
     fen: str
     ply: int
@@ -31,7 +32,7 @@ class SnapshotEvent(BaseModel):
     status: GameStatus
 
 
-class MoveEvent(BaseModel):
+class MoveEvent(ResponseModel):
     type: Literal["move"] = "move"
     ply: int
     uci: str
@@ -42,7 +43,7 @@ class MoveEvent(BaseModel):
     analysis: SearchInfo | None = None
 
 
-class EngineInfoEvent(BaseModel):
+class EngineInfoEvent(ResponseModel):
     """A search in progress, never persisted."""
 
     type: Literal["engine_info"] = "engine_info"
@@ -51,12 +52,12 @@ class EngineInfoEvent(BaseModel):
     info: SearchInfo
 
 
-class UciLogEvent(BaseModel):
+class UciLogEvent(ResponseModel):
     type: Literal["uci_log"] = "uci_log"
     lines: list[UciLine]
 
 
-class GameEndEvent(BaseModel):
+class GameEndEvent(ResponseModel):
     type: Literal["game_end"] = "game_end"
     result: str | None
     pgn: str | None = None
@@ -76,7 +77,7 @@ GameStreamEvent = Annotated[
 ]
 
 
-class LiveStreamEvent(BaseModel):
+class LiveStreamEvent(ResponseModel):
     game_id: UUID
     event: GameStreamEvent
 

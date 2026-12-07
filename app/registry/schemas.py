@@ -1,7 +1,7 @@
-from pydantic import BaseModel
+from app.schemas import ResponseModel
 
 
-class RegistryTokenOut(BaseModel):
+class RegistryTokenOut(ResponseModel):
     """Docker Registry v2 token response (`GET /registry/token`)."""
 
     token: str

@@ -2,13 +2,15 @@ from datetime import datetime
 from uuid import UUID
 
 from machineplay.schemas import SearchInfo, UciLine
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.books import service as books
 from app.config import settings
-from app.fields import PlayableTimeControl
+from app.fields import PlayableTimeControl, TimeControl
 from app.games.models import GameStatus, Score
-from app.ratings.models import Rating, RatingChange
+from app.ratings import service as ratings
+from app.ratings.models import Rating, RatingCategory, RatingChange
+from app.schemas import ResponseModel
 
 
 class StartGameRequest(BaseModel):
@@ -23,13 +25,13 @@ class StartGameRequest(BaseModel):
     book: str = books.DEFAULT_SLUG
 
 
-class StartGameResponse(BaseModel):
+class StartGameResponse(ResponseModel):
     id: UUID
     white: UUID
     black: UUID
 
 
-class GameOut(BaseModel):
+class GameOut(ResponseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -48,7 +50,7 @@ class GameOut(BaseModel):
     fen: str
     white_clock: float
     black_clock: float
-    tc: str
+    tc: TimeControl
     creator_id: UUID
     runner_id: UUID | None = None
     tournament_id: UUID | None = None
@@ -65,15 +67,20 @@ class GameOut(BaseModel):
     created_at: datetime
     ended_at: datetime | None
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def rating_category(self) -> RatingCategory:
+        return ratings.category(self.tc)
+
 
 class GameDetailOut(GameOut):
     """GameOut plus what is too big for list responses."""
 
     pgn: str | None = None
     # Parallel to `moves`.
-    evals: list[SearchInfo | None] = []
+    evals: list[SearchInfo | None] = Field(default_factory=list)
     # Empty while the game is live; the SSE stream carries the transcript.
-    uci_tail: list[UciLine] = []
+    uci_tail: list[UciLine] = Field(default_factory=list)
     runner_name: str | None = None
     runner_owner_id: UUID | None = None
     runner_online: bool = False

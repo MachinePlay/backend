@@ -7,15 +7,16 @@ from pydantic import BaseModel
 
 from app.fields import Description, stripped
 from app.games.schemas import GameOut
+from app.schemas import ResponseModel
 
 
-class RunnerTelemetry(BaseModel):
+class RunnerTelemetry(ResponseModel):
     cpu_percent: float
     ram_used_bytes: int
     ram_percent: float
 
 
-class RunnerOut(BaseModel):
+class RunnerOut(ResponseModel):
     # `runner_id`, not `id`, to match StartGameRequest.
     runner_id: UUID
     name: str
@@ -40,7 +41,7 @@ class RunnerDetailOut(RunnerOut):
     recent: list[GameOut]
 
 
-class RunnerLiveEvent(BaseModel):
+class RunnerLiveEvent(ResponseModel):
     """One runner's live status, pushed over the /stream/runners SSE feed on
     connect, on each telemetry sample, and on disconnect."""
 

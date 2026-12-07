@@ -1,4 +1,4 @@
-"""Phases 1 and 2 of STREAMING.md: a game outlives its socket, a runner and the
+"""STREAMING.md, P1, P2 and draining: a game outlives its socket, a runner and the
 backend reconcile on every connect, and a draining runner gets no new games."""
 
 import asyncio

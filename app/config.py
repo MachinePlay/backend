@@ -51,6 +51,8 @@ class Settings(BaseSettings):
             "/root/machineplay",
             "/root/.local",
             "/root/.cache",
+            "/srv",
+            "/home/saegl",
         )
     ]
     docker_socket: str = "/var/run/docker.sock"

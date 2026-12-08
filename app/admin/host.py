@@ -100,10 +100,9 @@ def measure() -> None:
 async def _measure() -> None:
     global _measured_at, _measuring
     try:
-        # One at a time, niced: prod has one core and engines may be playing.
-        for path in settings.admin_disk_paths:
-            if os.path.exists(path):
-                _sizes[str(path)] = await _du(path)
+        paths = [str(p) for p in settings.admin_disk_paths if os.path.exists(p)]
+        _sizes.clear()
+        _sizes.update(await _du(paths))
         _measured_at = utcnow()
     except Exception:
         logger.exception("measuring disk usage failed")
@@ -111,9 +110,11 @@ async def _measure() -> None:
         _measuring = None
 
 
-async def _du(path: Path) -> int | None:
+async def _du(paths: list[str]) -> dict[str, int]:
+    """One du for all paths, so a hard-linked file counts once, under the first
+    path that reaches it. Niced: prod has one core and engines may be playing."""
     proc = await asyncio.create_subprocess_exec(
-        "nice", "-n", "19", "du", "-xs", "--block-size=1", str(path),
+        "nice", "-n", "19", "du", "-xs", "--block-size=1", *paths,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )  # fmt: skip
@@ -122,11 +123,13 @@ async def _du(path: Path) -> int | None:
     except TimeoutError:
         proc.kill()
         await proc.wait()
-        return None
-    try:
-        return int(out.split()[0])
-    except (IndexError, ValueError):
-        return None
+        return {}
+    sizes: dict[str, int] = {}
+    for line in out.decode().splitlines():
+        size, _, path = line.partition("\t")
+        if size.isdigit():
+            sizes[path] = int(size)
+    return sizes
 
 
 def _read(path: str | Path) -> str:

@@ -115,3 +115,21 @@ async def test_disk_usage_measures_existing_paths(tmp_path: Path) -> None:
     [entry] = usage.paths
     assert entry.path == str(tmp_path)
     assert entry.bytes is not None and entry.bytes >= 100_000
+
+
+async def test_disk_usage_counts_hard_links_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    (first / "blob").write_bytes(b"x" * 100_000)
+    (second / "blob").hardlink_to(first / "blob")
+    monkeypatch.setattr(settings, "admin_disk_paths", [first, second])
+
+    host.measure()
+    assert host._measuring is not None
+    await host._measuring
+
+    sizes = {p.path: p.bytes or 0 for p in host.disk_usage().paths}
+    assert sizes[str(first)] >= 100_000 > sizes[str(second)] > 0

@@ -45,11 +45,12 @@ class Settings(BaseSettings):
             "/var/backups/machineplay",
             "/var/cache/nginx",
             "/var/www/machineplay",
-            "/root/.local",
-            "/root/.cache",
+            # Before .local: node_modules is hard links into pnpm's store there.
             "/root/backend",
             "/root/frontend",
             "/root/machineplay",
+            "/root/.local",
+            "/root/.cache",
         )
     ]
     docker_socket: str = "/var/run/docker.sock"

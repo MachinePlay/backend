@@ -157,6 +157,8 @@ class EngineRegisterRequest(BaseModel):
     digest: Digest
     # Up to 1 TiB; Mongo can't store past an int64.
     size_bytes: int = Field(default=0, ge=0, le=2**40)
+    # Omitted: the upload day.
+    released_on: ReleaseDate | None = None
 
 
 class EngineRegisterResponse(ResponseModel):

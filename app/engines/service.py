@@ -272,6 +272,8 @@ async def register_version(
         size_bytes=payload.size_bytes,
         blobs=await _image_blobs(repository, digest),
     )
+    if payload.released_on is not None:
+        doc.released_on = payload.released_on
     with _version_conflict(engine, version):
         await doc.insert()
     logger.info(

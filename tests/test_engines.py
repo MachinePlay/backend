@@ -361,7 +361,7 @@ async def test_rename_version_rejects_bad_labels_and_clashes() -> None:
     assert unchanged is not None and unchanged.version == "v1"
 
 
-async def _upload(user: User, version: str) -> Response:
+async def _upload(user: User, version: str, **extra: str) -> Response:
     token = await mint_token(user)
     async with _client() as client:
         return await client.post(
@@ -373,6 +373,7 @@ async def _upload(user: User, version: str) -> Response:
                 "repository": f"{user.login}/sf",
                 "digest": "sha256:" + "a" * 64,
                 "size_bytes": 1,
+                **extra,
             },
         )
 
@@ -745,6 +746,18 @@ async def test_versions_order_by_release_date() -> None:
         ("v1-backport", "2023-01-01", 10),
     ]
     assert (await engines.resolve_version(engine, None)).version == "v2"
+
+
+async def test_register_version_with_its_release_date() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    tomorrow_plus = (utcnow() + timedelta(days=2)).date().isoformat()
+
+    assert (await _upload(alice, "8", released_on="2016-11-01")).status_code == 200
+    future = await _upload(alice, "9", released_on=tomorrow_plus)
+
+    assert future.status_code == 422
+    [version] = await EngineVersion.find_all().to_list()
+    assert (version.version, version.released_on) == ("8", date(2016, 11, 1))
 
 
 async def test_edit_version_release_date() -> None:

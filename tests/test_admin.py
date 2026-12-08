@@ -13,26 +13,11 @@ from app.main import app
 from app.users.models import User
 from tests import factories
 
-BLOBS = {
-    "alice/a@sha256:a1": {"base": 100, "a1": 10},
-    "alice/a@sha256:a2": {"base": 100, "a2": 20},
-    "bob/b@sha256:b1": {"base": 100, "b1": 5},
-}
-
 
 @pytest.fixture(autouse=True)
 async def isolated(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> AsyncIterator[None]:
-    async def fake_blobs(
-        client: httpx.AsyncClient, repository: str, digest: str
-    ) -> dict[str, int]:
-        if f"{repository}@{digest}" not in BLOBS:
-            raise httpx.ConnectError("404")
-        return BLOBS[f"{repository}@{digest}"]
-
-    monkeypatch.setattr("app.registry.service.image_blobs", fake_blobs)
-    monkeypatch.setattr(settings, "registry_api_url", "http://registry")
     monkeypatch.setattr(settings, "docker_socket", str(tmp_path / "no.sock"))
     monkeypatch.setattr(settings, "admin_disk_paths", [tmp_path, tmp_path / "gone"])
     yield
@@ -42,14 +27,15 @@ async def isolated(
     host._measured_at = None
 
 
-async def _engine(owner: User, name: str, *digests: str) -> Engine:
+async def _engine(owner: User, name: str, *versions: dict[str, int]) -> Engine:
     engine = await Engine(name=name, owner=owner, owner_login=owner.login).insert()
-    for i, digest in enumerate(digests):
+    for i, blobs in enumerate(versions):
         await EngineVersion(
             engine=engine,
             version=f"v{i}",
             image_repository=f"{owner.login}/{name}",
-            image_digest=digest,
+            image_digest=f"sha256:{name}{i}",
+            blobs=blobs,
         ).insert()
     return engine
 
@@ -74,8 +60,8 @@ async def test_admin_only() -> None:
 async def test_usage_by_user() -> None:
     admin = await User(github_id=1, login="alice", is_admin=True).insert()
     bob = await User(github_id=2, login="bob").insert()
-    a = await _engine(admin, "a", "sha256:a1", "sha256:a2")
-    await _engine(bob, "b", "sha256:b1", "sha256:gone")
+    a = await _engine(admin, "a", {"base": 100, "a1": 10}, {"base": 100, "a2": 20})
+    await _engine(bob, "b", {"base": 100, "b1": 5}, {})
     await factories.game(a).insert()
     await factories.game(a).insert()
 
@@ -93,11 +79,16 @@ async def test_usage_by_user() -> None:
     assert bob_row["registry_bytes"] == 105
     assert bob_row["registry_exclusive_bytes"] == 5
     assert body["registry"] == {
-        "configured": True,
         "referenced_bytes": 135,
         "versions": 4,
-        "missing_versions": 1,
+        "unsized_versions": 1,
     }
+    assert [
+        (e["name"], e["registry_bytes"], e["unsized_versions"]) for e in body["engines"]
+    ] == [
+        ("a", 130, 0),
+        ("b", 105, 1),
+    ]
     assert body["docker"] is None
     assert {c["name"] for c in body["mongo"]["collections"]} >= {"Game", "User"}
 

@@ -89,6 +89,11 @@ class EngineVersionOut(ResponseModel):
     id: UUID
     version: str
     size_bytes: int
+    # Compressed, as a runner pulls it; None when the registry never said.
+    download_bytes: int | None = None
+    # The blobs no older version of the engine has: what this version costs
+    # the registry.
+    new_bytes: int | None = None
     image_repository: str
     image_digest: str
     ratings: dict[RatingCategory, Rating]
@@ -97,6 +102,8 @@ class EngineVersionOut(ResponseModel):
 
 class EngineDetailOut(EngineOut):
     versions: list[EngineVersionOut]
+    # Distinct registry blobs across the versions.
+    stored_bytes: int
     games: list[GameOut]
 
 

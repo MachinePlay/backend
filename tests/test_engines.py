@@ -5,6 +5,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from itsdangerous import TimestampSigner
 
@@ -647,3 +648,44 @@ async def test_week_delta_sums_the_latest_versions_changes_per_category() -> Non
         "b": {"blitz": -7.0, "bullet": -3.0},
     }
     assert detail["week_delta"] == deltas["a"]
+
+
+async def test_register_version_records_its_registry_blobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_blobs(repository: str, digest: str) -> dict[str, int]:
+        assert repository == "alice/sf"
+        return {"sha256:base": 100, "sha256:top": 5}
+
+    monkeypatch.setattr(settings, "registry_api_url", "http://registry")
+    monkeypatch.setattr("app.registry.service.image_blobs", fake_blobs)
+    alice = await User(github_id=1, login="alice").insert()
+
+    assert (await _upload(alice, "v1")).status_code == 200
+
+    [version] = await EngineVersion.find_all().to_list()
+    assert version.blobs == {"sha256:base": 100, "sha256:top": 5}
+
+
+async def test_engine_detail_sizes_versions_by_the_blobs_they_add() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    engine = await Engine(name="sf", owner=alice, owner_login="alice").insert()
+    start = utcnow()
+    for i, blobs in enumerate([{"base": 100, "v1": 10}, {"base": 100, "v2": 20}, {}]):
+        await EngineVersion(
+            engine=engine,
+            version=f"v{i + 1}",
+            image_repository="alice/sf",
+            image_digest=f"sha256:{i}",
+            blobs=blobs,
+            created_at=start + timedelta(minutes=i),
+        ).insert()
+
+    async with _client() as client:
+        body = (await client.get("/user/alice/sf")).json()
+
+    sizes = {
+        v["version"]: (v["download_bytes"], v["new_bytes"]) for v in body["versions"]
+    }
+    assert sizes == {"v1": (110, 110), "v2": (120, 20), "v3": (None, None)}
+    assert body["stored_bytes"] == 130

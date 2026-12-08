@@ -48,22 +48,15 @@ class DiskUsageOut(ResponseModel):
     measuring: bool
 
 
-class VersionRefOut(ResponseModel):
-    owner_login: str
-    engine: str
-    version: str
+class StaleImageOut(ResponseModel):
+    """An image on this host that no live engine version is: pruning it loses
+    nothing."""
 
-
-class DockerImageOut(ResponseModel):
     id: str
     name: str
     created: datetime
     size_bytes: int
-    # Bytes no other image on this host shares.
-    unique_bytes: int
     containers: int
-    # None: no live engine version is this image, so pruning it loses nothing.
-    version: VersionRefOut | None
 
 
 class DockerOut(ResponseModel):
@@ -71,17 +64,28 @@ class DockerOut(ResponseModel):
 
     layers_bytes: int
     running_containers: int
-    images: list[DockerImageOut]
+    images: int
+    stale: list[StaleImageOut]
 
 
 class RegistryOut(ResponseModel):
-    configured: bool
-    # Distinct blobs referenced by live versions; the registry's directory also
-    # holds what GC hasn't collected yet.
+    # Distinct blobs of all live versions; the registry's directory also holds
+    # what GC hasn't collected yet.
     referenced_bytes: int
     versions: int
-    # Versions whose manifest the registry didn't serve.
-    missing_versions: int
+    # Versions registered without their blob sizes.
+    unsized_versions: int
+
+
+class EngineUsageOut(ResponseModel):
+    owner_login: str
+    name: str
+    versions: int
+    # Distinct registry blobs across its versions.
+    registry_bytes: int
+    unsized_versions: int
+    # Versions whose image the docker daemon on this host holds.
+    pulled_versions: int
 
 
 class CollectionOut(ResponseModel):
@@ -121,3 +125,4 @@ class ResourcesOut(ResponseModel):
     docker: DockerOut | None
     mongo: MongoOut
     users: list[UserUsageOut]
+    engines: list[EngineUsageOut]

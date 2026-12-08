@@ -4,6 +4,7 @@ import logging
 from contextlib import AbstractContextManager, suppress
 from uuid import UUID
 
+import httpx
 from beanie.operators import And, In, Or
 from pymongo.errors import DuplicateKeyError
 
@@ -238,6 +239,18 @@ async def _get_or_create(owner: User, name: str) -> Engine:
     return engine
 
 
+async def _image_blobs(repository: str, digest: str) -> dict[str, int]:
+    """Empty when there is no registry to ask or it won't answer: sizes are
+    only shown, so they mustn't fail an upload."""
+    if not settings.registry_api_url:
+        return {}
+    try:
+        return await registry.image_blobs(repository, digest)
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        logger.warning("no manifest for %s@%s: %s", repository, digest, exc)
+        return {}
+
+
 async def register_version(
     user: User, payload: EngineRegisterRequest
 ) -> EngineRegisterResponse:
@@ -260,6 +273,7 @@ async def register_version(
         image_repository=repository,
         image_digest=digest,
         size_bytes=payload.size_bytes,
+        blobs=await _image_blobs(repository, digest),
     )
     with _version_conflict(engine, version):
         await doc.insert()

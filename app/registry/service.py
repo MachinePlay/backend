@@ -170,17 +170,17 @@ MANIFEST_TYPES = (
     "application/vnd.docker.distribution.manifest.v2+json"
 )
 
-# Keyed by manifest digest: a manifest's content never changes.
-_blob_sizes: dict[str, dict[str, int]] = {}
 
-
-async def image_blobs(
-    client: httpx.AsyncClient, repository: str, digest: str
-) -> dict[str, int]:
+async def image_blobs(repository: str, digest: str) -> dict[str, int]:
     """Every blob an image's manifest references (config and layers, through an
     index's children), with its stored size. Raises if the registry won't serve it."""
-    if digest in _blob_sizes:
-        return _blob_sizes[digest]
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        return await _blobs(client, repository, digest)
+
+
+async def _blobs(
+    client: httpx.AsyncClient, repository: str, digest: str
+) -> dict[str, int]:
     resp = await client.get(
         f"{settings.registry_api_url}/v2/{repository}/manifests/{digest}",
         headers={"Accept": MANIFEST_TYPES, **_auth(repository, "pull")},
@@ -189,11 +189,10 @@ async def image_blobs(
     manifest = resp.json()
     blobs: dict[str, int] = {}
     for child in manifest.get("manifests", []):
-        blobs |= await image_blobs(client, repository, child["digest"])
+        blobs |= await _blobs(client, repository, child["digest"])
     for blob in [manifest.get("config"), *manifest.get("layers", [])]:
         if blob:
             blobs[blob["digest"]] = blob["size"]
-    _blob_sizes[digest] = blobs
     return blobs
 
 

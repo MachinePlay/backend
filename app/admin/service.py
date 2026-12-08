@@ -1,31 +1,24 @@
 import asyncio
-import logging
 from collections import Counter, defaultdict
 from typing import Any
 from uuid import UUID
 
-import httpx
-
 from app.admin import docker, host
 from app.admin.schemas import (
     CollectionOut,
+    EngineUsageOut,
     MongoOut,
     RegistryOut,
     ResourcesOut,
     UserUsageOut,
-    VersionRefOut,
 )
-from app.config import settings
 from app.documents import ref_id
 from app.engines.models import Engine, EngineVersion
 from app.games.models import Game
-from app.registry import service as registry
 from app.runners.models import Runner
 from app.tournaments.models import Tournament
 from app.users.deletion import DELETED_LOGIN
 from app.users.models import User
-
-logger = logging.getLogger(__name__)
 
 
 async def resources() -> ResourcesOut:
@@ -37,23 +30,19 @@ async def resources() -> ResourcesOut:
         if ref_id(v.engine) in engines
     ]
     owner_of = {v.id: ref_id(engines[ref_id(v.engine)].owner) for v in versions}
-    refs = {
-        v.image_digest: VersionRefOut(
-            owner_login=engines[ref_id(v.engine)].owner_login,
-            engine=engines[ref_id(v.engine)].name,
-            version=v.version,
-        )
-        for v in versions
-    }
 
-    blobs, docker_out, mongo = await asyncio.gather(
-        _version_blobs(versions), docker.images(refs), _mongo()
+    docker_result, mongo = await asyncio.gather(
+        docker.images({v.image_digest for v in versions}), _mongo()
     )
+    docker_out, pulled = docker_result or (None, set[str]())
+
     referenced: dict[str, int] = {}
     user_blobs: dict[UUID, dict[str, int]] = defaultdict(dict)
-    for version_id, version_blobs in blobs.items():
-        referenced |= version_blobs
-        user_blobs[owner_of[version_id]] |= version_blobs
+    engine_versions: dict[UUID, list[EngineVersion]] = defaultdict(list)
+    for v in versions:
+        referenced |= v.blobs
+        user_blobs[owner_of[v.id]] |= v.blobs
+        engine_versions[ref_id(v.engine)].append(v)
     blob_owners = Counter(d for b in user_blobs.values() for d in b)
 
     games = await _per_creator(Game, "$creator.$id", game_bytes=True)
@@ -101,39 +90,35 @@ async def resources() -> ResourcesOut:
         host=host.host(),
         disk_usage=host.disk_usage(),
         registry=RegistryOut(
-            configured=bool(settings.registry_api_url),
             referenced_bytes=sum(referenced.values()),
             versions=len(versions),
-            missing_versions=len(versions) - len(blobs)
-            if settings.registry_api_url
-            else 0,
+            unsized_versions=sum(1 for v in versions if not v.blobs),
         ),
         docker=docker_out,
         mongo=mongo,
         users=rows,
+        engines=sorted(
+            (_engine_usage(e, engine_versions[e.id], pulled) for e in engines.values()),
+            key=lambda e: e.registry_bytes,
+            reverse=True,
+        ),
     )
 
 
-async def _version_blobs(versions: list[EngineVersion]) -> dict[UUID, dict[str, int]]:
-    """Each version's registry blobs; versions the registry won't serve are left out."""
-    if not settings.registry_api_url:
-        return {}
-    async with httpx.AsyncClient(timeout=10.0) as client:
-
-        async def one(v: EngineVersion) -> tuple[UUID, dict[str, int] | None]:
-            try:
-                blobs = await registry.image_blobs(
-                    client, v.image_repository, v.image_digest
-                )
-            except (httpx.HTTPError, KeyError, ValueError) as exc:
-                logger.info(
-                    "no manifest for %s@%s: %s", v.image_repository, v.image_digest, exc
-                )
-                return v.id, None
-            return v.id, blobs
-
-        results = await asyncio.gather(*(one(v) for v in versions))
-    return {vid: blobs for vid, blobs in results if blobs is not None}
+def _engine_usage(
+    engine: Engine, versions: list[EngineVersion], pulled: set[str]
+) -> EngineUsageOut:
+    blobs: dict[str, int] = {}
+    for v in versions:
+        blobs |= v.blobs
+    return EngineUsageOut(
+        owner_login=engine.owner_login,
+        name=engine.name,
+        versions=len(versions),
+        registry_bytes=sum(blobs.values()),
+        unsized_versions=sum(1 for v in versions if not v.blobs),
+        pulled_versions=sum(1 for v in versions if v.image_digest in pulled),
+    )
 
 
 async def _per_creator(

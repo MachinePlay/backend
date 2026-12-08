@@ -7,6 +7,7 @@ from testcontainers.mongodb import MongoDbContainer
 
 from app import db, signals
 from app.books import service as books
+from app.config import settings
 from app.ratings import service as ratings
 
 TEST_DB = "machineplay_test"
@@ -28,6 +29,12 @@ async def mongo_client(
     finally:
         await client.drop_database(TEST_DB)
         await client.close()
+
+
+@pytest.fixture(autouse=True)
+def no_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dev .env may point at a local registry; tests fake the one they need."""
+    monkeypatch.setattr(settings, "registry_api_url", "")
 
 
 @pytest.fixture(autouse=True)

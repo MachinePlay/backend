@@ -34,7 +34,11 @@ class EngineVersion(UUIDDocument):
     # e.g. repository "alice/myengine".
     image_repository: str
     image_digest: str
+    # Unpacked, as the uploader's docker reported it.
     size_bytes: int = 0
+    # Compressed size of each registry blob (config and layers) by digest,
+    # read from the manifest at registration. Versions share blobs.
+    blobs: dict[str, int] = Field(default_factory=dict)
     # Only categories the version has rated games in.
     ratings: dict[RatingCategory, Rating] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utcnow)

@@ -241,8 +241,16 @@ async def detail(engine: Engine) -> EngineDetailOut:
         .to_list()
     )
     [summary] = await to_out([engine])
+    out = [EngineVersionOut.model_validate(v) for v in versions]
+    seen: dict[str, int] = {}
+    for v, o in zip(reversed(versions), reversed(out), strict=True):
+        if v.blobs:
+            o.download_bytes = sum(v.blobs.values())
+            o.new_bytes = sum(n for d, n in v.blobs.items() if d not in seen)
+            seen |= v.blobs
     return EngineDetailOut(
         **summary.model_dump(),
-        versions=[EngineVersionOut.model_validate(v) for v in versions],
+        versions=out,
+        stored_bytes=sum(seen.values()),
         games=await game_queries.to_out(await game_queries.recent_games([engine.id])),
     )

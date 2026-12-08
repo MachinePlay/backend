@@ -32,6 +32,28 @@ class Settings(BaseSettings):
     # Where the backend deletes manifests of removed engines; empty skips that.
     registry_api_url: str = ""
 
+    # What /admin sizes with du (those that exist), and the docker daemon it
+    # lists images from. The defaults are prod's.
+    admin_disk_paths: list[Path] = [
+        Path(p)
+        for p in (
+            "/nix/store",
+            "/var/lib/docker",
+            "/var/lib/docker-registry",
+            "/var/db/mongodb",
+            "/var/log/journal",
+            "/var/backups/machineplay",
+            "/var/cache/nginx",
+            "/var/www/machineplay",
+            "/root/.local",
+            "/root/.cache",
+            "/root/backend",
+            "/root/frontend",
+            "/root/machineplay",
+        )
+    ]
+    docker_socket: str = "/var/run/docker.sock"
+
     mongo_url: str = "mongodb://localhost:27017"
     mongo_db: str = "machineplay"
 

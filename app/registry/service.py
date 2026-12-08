@@ -151,13 +151,9 @@ async def delete_manifest(repository: str, digest: str) -> None:
         )
         return
     # The "delete" action is never granted to users.
-    token, _ = make_token(
-        subject="machineplay-backend",
-        granted=[Access(type="repository", name=repository, actions=["delete"])],
-    )
     url = f"{settings.registry_api_url}/v2/{repository}/manifests/{digest}"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.delete(url, headers={"Authorization": f"Bearer {token}"})
+        resp = await client.delete(url, headers=_auth(repository, "delete"))
     if resp.status_code in (202, 404):  # deleted / already gone
         logger.info("deleted manifest %s@%s (%s)", repository, digest, resp.status_code)
         return
@@ -165,6 +161,52 @@ async def delete_manifest(repository: str, digest: str) -> None:
         f"registry manifest delete failed for {repository}@{digest}: "
         f"{resp.status_code} {resp.text[:200]}"
     )
+
+
+MANIFEST_TYPES = (
+    "application/vnd.oci.image.index.v1+json, "
+    "application/vnd.oci.image.manifest.v1+json, "
+    "application/vnd.docker.distribution.manifest.list.v2+json, "
+    "application/vnd.docker.distribution.manifest.v2+json"
+)
+
+# Keyed by manifest digest: a manifest's content never changes.
+_blob_sizes: dict[str, dict[str, int]] = {}
+
+
+async def image_blobs(
+    client: httpx.AsyncClient, repository: str, digest: str
+) -> dict[str, int]:
+    """Every blob an image's manifest references (config and layers, through an
+    index's children), with its stored size. Raises if the registry won't serve it."""
+    if digest in _blob_sizes:
+        return _blob_sizes[digest]
+    resp = await client.get(
+        f"{settings.registry_api_url}/v2/{repository}/manifests/{digest}",
+        headers={"Accept": MANIFEST_TYPES, **_auth(repository, "pull")},
+    )
+    resp.raise_for_status()
+    manifest = resp.json()
+    blobs: dict[str, int] = {}
+    for child in manifest.get("manifests", []):
+        blobs |= await image_blobs(client, repository, child["digest"])
+    for blob in [manifest.get("config"), *manifest.get("layers", [])]:
+        if blob:
+            blobs[blob["digest"]] = blob["size"]
+    _blob_sizes[digest] = blobs
+    return blobs
+
+
+def _auth(repository: str, action: str) -> dict[str, str]:
+    """A backend token for one action; none for dev's open registry, which has
+    no signing key."""
+    if settings.registry_auth_key_file is None and not settings.registry_auth_key:
+        return {}
+    token, _ = make_token(
+        subject="machineplay-backend",
+        granted=[Access(type="repository", name=repository, actions=[action])],
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 def make_token(subject: str, granted: list[Access]) -> tuple[str, int]:

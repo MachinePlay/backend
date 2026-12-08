@@ -8,6 +8,7 @@ from fastapi.routing import APIRoute
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import db, errors, signals
+from app.admin.router import router as admin_router
 from app.auth.router import router as auth_router
 from app.books import service as books
 from app.books.router import router as books_router
@@ -157,6 +158,7 @@ app.include_router(runners_router)
 app.include_router(tournaments_router)
 app.include_router(books_router)
 app.include_router(ratings_router)
+app.include_router(admin_router)
 app.include_router(play_router)
 app.include_router(streaming_router)
 app.include_router(seo_router)

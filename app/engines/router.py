@@ -53,7 +53,7 @@ async def update_engine(
     user: CurrentUser,
     engine: PathEngine,
 ) -> EngineDetailOut:
-    """Edit an engine's name/description/tags (owner or admin)."""
+    """Edit an engine's name, description, tags and credits (owner or admin)."""
     return await engine_queries.detail(await engines.edit_engine(user, engine, payload))
 
 
@@ -72,7 +72,7 @@ async def update_engine_version(
     user: CurrentUser,
     engine: PathEngine,
 ) -> EngineDetailOut:
-    """Rename one uploaded version's label (owner or admin)."""
+    """Rename one uploaded version or change its release date (owner or admin)."""
     await engines.edit_version(user, engine, version_id, payload)
     return await engine_queries.detail(engine)
 

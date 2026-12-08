@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
+from app.documents import utcnow
 from app.fields import Description, matching, stripped
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
@@ -56,6 +57,24 @@ Tag = Annotated[
 ]
 Tags = Annotated[list[Tag], AfterValidator(normalize_tags)]
 
+Author = Annotated[str, stripped(max_length=100)]
+License = Annotated[str, stripped(max_length=64)]
+SourceUrl = Annotated[
+    str,
+    stripped(max_length=300),
+    matching(r"(https?://[^\s/]+\S*)?", "source URL must be an http(s) link"),
+]
+
+
+def _not_future(day: date) -> date:
+    # A day of slack: the owner's "today" can be ahead of UTC.
+    if day > utcnow().date() + timedelta(days=1):
+        raise ValueError("release date can't be in the future")
+    return day
+
+
+ReleaseDate = Annotated[date, AfterValidator(_not_future)]
+
 Digest = Annotated[
     str,
     stripped(),
@@ -97,10 +116,15 @@ class EngineVersionOut(ResponseModel):
     image_repository: str
     image_digest: str
     ratings: dict[RatingCategory, Rating]
+    released_on: date
     created_at: datetime
 
 
 class EngineDetailOut(EngineOut):
+    author: str
+    source_url: str
+    license: str
+    # Newest release first.
     versions: list[EngineVersionOut]
     # Distinct registry blobs across the versions.
     stored_bytes: int
@@ -112,12 +136,17 @@ class EngineUpdateRequest(BaseModel):
     name: EngineName | None = None
     description: Description | None = None
     tags: Tags | None = None
+    # "" clears.
+    author: Author | None = None
+    source_url: SourceUrl | None = None
+    license: License | None = None
 
 
 class EngineVersionUpdateRequest(BaseModel):
     # Renaming only moves the label: games and tournaments keep the string they
     # recorded.
     version: VersionLabel | None = None
+    released_on: ReleaseDate | None = None
 
 
 class EngineRegisterRequest(BaseModel):

@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import ClassVar
 
-from beanie import Link
+from beanie import Link, SortDirection
 from pydantic import Field
 from pymongo import ASCENDING, IndexModel
 
@@ -18,6 +18,10 @@ class Engine(UUIDDocument):
     # owner_login is denormalized for display.
     owner: Link[User]
     owner_login: str
+    # Credit for the engine's maker: the owner may only have packaged it.
+    author: str = ""
+    source_url: str = ""
+    license: str = ""
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
@@ -25,6 +29,13 @@ class Engine(UUIDDocument):
         indexes: ClassVar[list[str | IndexModel]] = [
             IndexModel([("owner.$id", ASCENDING), ("name", ASCENDING)], unique=True)
         ]
+
+
+# "Latest" is the newest release, so a backport uploaded later doesn't take over.
+NEWEST_FIRST = [
+    ("released_on", SortDirection.DESCENDING),
+    ("created_at", SortDirection.DESCENDING),
+]
 
 
 class EngineVersion(UUIDDocument):
@@ -41,6 +52,7 @@ class EngineVersion(UUIDDocument):
     blobs: dict[str, int] = Field(default_factory=dict)
     # Only categories the version has rated games in.
     ratings: dict[RatingCategory, Rating] = Field(default_factory=dict)
+    released_on: date = Field(default_factory=lambda: utcnow().date())
     created_at: datetime = Field(default_factory=utcnow)
 
     class Settings:
@@ -48,5 +60,5 @@ class EngineVersion(UUIDDocument):
             IndexModel(
                 [("engine.$id", ASCENDING), ("version", ASCENDING)], unique=True
             ),
-            "created_at",
+            IndexModel([("engine.$id", ASCENDING), *NEWEST_FIRST]),
         ]

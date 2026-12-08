@@ -10,7 +10,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
 from app.documents import ref_field, ref_id, unique_or_conflict
-from app.engines.models import Engine, EngineVersion
+from app.engines.models import NEWEST_FIRST, Engine, EngineVersion
 from app.engines.schemas import (
     EngineRegisterRequest,
     EngineRegisterResponse,
@@ -50,7 +50,7 @@ async def version_by_id(engine: Engine, version_id: UUID) -> EngineVersion:
 async def _latest_version(engine_id: UUID) -> EngineVersion | None:
     return (
         await EngineVersion.find(ref_field(EngineVersion.engine) == engine_id)
-        .sort("-created_at")
+        .sort(NEWEST_FIRST)
         .first_or_none()
     )
 
@@ -78,12 +78,8 @@ async def edit_engine(user: User, engine: Engine, patch: EngineUpdateRequest) ->
     an upload under the old name creates a fresh engine."""
     _require_owner(user, engine, "edit an engine")
 
-    if patch.name is not None:
-        engine.name = patch.name
-    if patch.description is not None:
-        engine.description = patch.description
-    if patch.tags is not None:
-        engine.tags = patch.tags
+    for field, value in patch.model_dump(exclude_none=True).items():
+        setattr(engine, field, value)
 
     with unique_or_conflict(f"{engine.owner_login}/{engine.name} already exists"):
         await engine.save()
@@ -97,19 +93,20 @@ async def edit_version(
     _require_owner(user, engine, "edit a version")
     version = await version_by_id(engine, version_id)
 
-    old, new = version.version, patch.version
-    if new is not None and new != old:
-        version.version = new
-        with _version_conflict(engine, new):
-            await version.save()
-        logger.info(
-            "renamed %s/%s version %s -> %s (id=%s)",
-            engine.owner_login,
-            engine.name,
-            old,
-            new,
-            version.id,
-        )
+    old = version.version
+    for field, value in patch.model_dump(exclude_none=True).items():
+        setattr(version, field, value)
+    with _version_conflict(engine, version.version):
+        await version.save()
+    logger.info(
+        "edited %s/%s version %s -> %s released %s (id=%s)",
+        engine.owner_login,
+        engine.name,
+        old,
+        version.version,
+        version.released_on,
+        version.id,
+    )
 
     return version
 

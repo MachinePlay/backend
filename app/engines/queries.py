@@ -6,7 +6,7 @@ from uuid import UUID
 from beanie.operators import In, Or
 
 from app.documents import ref_field, utcnow
-from app.engines.models import Engine, EngineVersion
+from app.engines.models import NEWEST_FIRST, Engine, EngineVersion
 from app.engines.schemas import EngineDetailOut, EngineOut, EngineVersionOut
 from app.fields import TimeControl
 from app.games import queries as game_queries
@@ -28,7 +28,7 @@ async def _version_summaries(engine_ids: list[UUID]) -> dict[UUID, _VersionSumma
         await EngineVersion.find(In(ref_field(EngineVersion.engine), engine_ids))
         .aggregate(
             [
-                {"$sort": {"created_at": -1}},
+                {"$sort": dict(NEWEST_FIRST)},
                 {
                     "$group": {
                         "_id": "$engine.$id",
@@ -237,20 +237,26 @@ async def list_engines() -> list[EngineOut]:
 async def detail(engine: Engine) -> EngineDetailOut:
     versions = (
         await EngineVersion.find(ref_field(EngineVersion.engine) == engine.id)
-        .sort("-created_at")
+        .sort("created_at")
         .to_list()
     )
     [summary] = await to_out([engine])
-    out = [EngineVersionOut.model_validate(v) for v in versions]
+    out = {v.id: EngineVersionOut.model_validate(v) for v in versions}
+    # New bytes count against earlier uploads, whatever the release dates say.
     seen: dict[str, int] = {}
-    for v, o in zip(reversed(versions), reversed(out), strict=True):
+    for v in versions:
         if v.blobs:
+            o = out[v.id]
             o.download_bytes = sum(v.blobs.values())
             o.new_bytes = sum(n for d, n in v.blobs.items() if d not in seen)
             seen |= v.blobs
+    versions.sort(key=lambda v: (v.released_on, v.created_at), reverse=True)
     return EngineDetailOut(
         **summary.model_dump(),
-        versions=out,
+        author=engine.author,
+        source_url=engine.source_url,
+        license=engine.license,
+        versions=[out[v.id] for v in versions],
         stored_bytes=sum(seen.values()),
         games=await game_queries.to_out(await game_queries.recent_games([engine.id])),
     )

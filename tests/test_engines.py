@@ -1,7 +1,7 @@
 import asyncio
 import json
 from base64 import b64encode
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -12,6 +12,7 @@ from itsdangerous import TimestampSigner
 from app.auth.tokens import mint_token
 from app.config import settings
 from app.documents import ref_field, utcnow
+from app.engines import service as engines
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
 from app.games.models import Game, GameStatus
@@ -125,6 +126,30 @@ async def test_edit_engine_leaves_omitted_fields_alone() -> None:
     assert resp.status_code == 200
     assert resp.json()["description"] == "keep me"
     assert resp.json()["tags"] == ["python"]
+
+
+async def test_edit_engine_credits() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    await _engine_with_version(alice, "sf")
+    credits = {
+        "author": " The Stockfish developers ",
+        "source_url": "https://github.com/official-stockfish/Stockfish",
+        "license": "GPL-3.0",
+    }
+
+    async with _client(as_user=alice) as client:
+        set_ = await client.patch("/user/alice/sf", json=credits)
+        bad = await client.patch("/user/alice/sf", json={"source_url": "github.com"})
+        cleared = await client.patch("/user/alice/sf", json={"license": ""})
+
+    assert set_.status_code == 200
+    assert {k: set_.json()[k] for k in credits} == {
+        **credits,
+        "author": "The Stockfish developers",
+    }
+    assert bad.status_code == 422
+    assert cleared.json()["license"] == ""
+    assert cleared.json()["author"] == "The Stockfish developers"
 
 
 async def test_edit_engine_rejects_bad_name_tags_and_clashes() -> None:
@@ -689,3 +714,54 @@ async def test_engine_detail_sizes_versions_by_the_blobs_they_add() -> None:
     }
     assert sizes == {"v1": (110, 110), "v2": (120, 20), "v3": (None, None)}
     assert body["stored_bytes"] == 130
+
+
+async def test_versions_order_by_release_date() -> None:
+    """A backport uploaded last but released earlier is neither listed first
+    nor what an engine plays by default."""
+    alice = await User(github_id=1, login="alice").insert()
+    engine = await Engine(name="sf", owner=alice, owner_login="alice").insert()
+    start = utcnow()
+    for i, (label, released) in enumerate(
+        [("v2", date(2024, 5, 1)), ("v1-backport", date(2023, 1, 1))]
+    ):
+        await EngineVersion(
+            engine=engine,
+            version=label,
+            image_repository="alice/sf",
+            image_digest=f"sha256:{i}",
+            blobs={"base": 100, label: 10},
+            released_on=released,
+            created_at=start + timedelta(minutes=i),
+        ).insert()
+
+    async with _client() as client:
+        body = (await client.get("/user/alice/sf")).json()
+
+    assert [
+        (v["version"], v["released_on"], v["new_bytes"]) for v in body["versions"]
+    ] == [
+        ("v2", "2024-05-01", 110),
+        ("v1-backport", "2023-01-01", 10),
+    ]
+    assert (await engines.resolve_version(engine, None)).version == "v2"
+
+
+async def test_edit_version_release_date() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    engine = await _engine_with_version(alice, "sf")
+    version = await _only_version(engine)
+    assert version.released_on == utcnow().date()
+    url = f"/user/alice/sf/version/{version.id}"
+    tomorrow_plus = (utcnow() + timedelta(days=2)).date().isoformat()
+
+    async with _client(as_user=alice) as client:
+        resp = await client.patch(url, json={"released_on": "2016-11-01"})
+        future = await client.patch(url, json={"released_on": tomorrow_plus})
+
+    assert resp.status_code == 200
+    assert resp.json()["versions"][0]["released_on"] == "2016-11-01"
+    assert future.status_code == 422
+    reloaded = await EngineVersion.get(version.id)
+    assert reloaded is not None
+    assert (reloaded.version, reloaded.released_on) == ("v1", date(2016, 11, 1))

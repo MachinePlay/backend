@@ -55,6 +55,7 @@ class FakeRunner:
         protocol: str = PROTOCOL,
         max_games: int = 1,
         draining: bool = False,
+        engine_memory_mb: int | None = None,
     ) -> FakeWS:
         """Once its session has reconciled and started its dispatch worker."""
         previous = connections.find_online(self.id)
@@ -67,6 +68,7 @@ class FakeRunner:
             hardware=_HW,
             games=games,
             draining=draining,
+            engine_memory_mb=engine_memory_mb,
         )
         self.ws = ws = FakeWS(
             [hello.model_dump_json()], f"Bearer {self.token}", hold=True
@@ -382,4 +384,15 @@ async def test_a_runner_draining_when_it_connects_gets_no_games(
     # Its next process takes them.
     await runner.drop()
     await runner.connect([])
+    await _until(lambda: _is(queued.id, GameStatus.PLAYING))
+
+
+async def test_a_resumed_game_holds_its_engine_memory(runner: FakeRunner) -> None:
+    game = await _playing(runner)
+    queued = await _queued(runner)
+    # A free slot, but the resumed game's 128 MiB leaves too little beside it.
+    await runner.connect([game.id], max_games=2, engine_memory_mb=200)
+    assert await _status(queued.id) == GameStatus.PENDING
+
+    runner.send(_end(game.id))
     await _until(lambda: _is(queued.id, GameStatus.PLAYING))

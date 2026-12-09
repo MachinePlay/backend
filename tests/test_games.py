@@ -11,7 +11,7 @@ from app.documents import utcnow
 from app.engines.models import Engine, EngineVersion
 from app.fields import TimeControl
 from app.games import service as games
-from app.games.models import Game, GameStatus, Score
+from app.games.models import AbortReason, Game, GameStatus, Score
 from app.main import app
 from app.runners import connections, dispatch, session
 from app.runners.models import Runner
@@ -84,15 +84,20 @@ async def test_start_game_resolves_versions_before_runner() -> None:
     assert "runner" in resp.json()["error"]["message"]
 
 
-async def _online_runner(user: User, max_games: int) -> connections.RunnerConnection:
+async def _online_runner(
+    user: User, max_games: int, engine_memory_mb: int | None = None
+) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(),
         owner=user,
         owner_login=user.login,
         name="box",
         max_games=max_games,
+        engine_memory_mb=engine_memory_mb,
     ).insert()
-    conn = connections.mark_online(doc.id, max_games=max_games)
+    conn = connections.mark_online(
+        doc.id, max_games=max_games, engine_memory_mb=engine_memory_mb
+    )
     dispatch.start_worker(conn)
     return conn
 
@@ -162,7 +167,14 @@ async def test_start_game_queues_and_the_runner_starts_it() -> None:
 async def test_a_game_is_pending_until_scheduled() -> None:
     _, user, engine, version = await _setup()
     doc = await games.build_game(
-        engine, engine, version, version, tc=TimeControl("10+0.1"), creator=user
+        engine,
+        engine,
+        version,
+        version,
+        tc=TimeControl("10+0.1"),
+        creator=user,
+        white_memory_mb=64,
+        black_memory_mb=64,
     ).insert()
     assert doc.status == GameStatus.PENDING
     assert await _status(doc.id) == GameStatus.PENDING
@@ -207,6 +219,8 @@ async def test_a_game_queued_before_its_runner_connected_starts_on_connect() -> 
         version,
         tc=TimeControl("10+0.1"),
         creator=user,
+        white_memory_mb=64,
+        black_memory_mb=64,
         runner_id=runner_id,
     ).insert()
 
@@ -215,6 +229,101 @@ async def test_a_game_queued_before_its_runner_connected_starts_on_connect() -> 
     try:
         await signals.drain()
         assert await _status(doc.id) == GameStatus.PLAYING
+    finally:
+        _cleanup(conn)
+
+
+async def test_each_engine_runs_under_the_memory_limit_its_game_chose() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=1, engine_memory_mb=400)
+    try:
+        async with _client() as client:
+            resp = await _start(
+                client,
+                headers,
+                engine,
+                conn.runner_id,
+                white_memory_mb=300,
+                black_memory_mb=100,
+            )
+        assert resp.status_code == 200
+        cmd = conn.outbox.get_nowait()
+        assert isinstance(cmd, ws_schemas.StartGame)
+        assert (cmd.white.memory_mb, cmd.black.memory_mb) == (300, 100)
+        doc = await Game.get(resp.json()["id"])
+        assert doc is not None
+        assert (doc.white_memory_mb, doc.black_memory_mb) == (300, 100)
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_game_over_the_runners_engine_memory_is_refused() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=1, engine_memory_mb=400)
+    try:
+        async with _client() as client:
+            resp = await _start(
+                client,
+                headers,
+                engine,
+                conn.runner_id,
+                white_memory_mb=300,
+                black_memory_mb=101,
+            )
+        assert resp.status_code == 422
+        assert "400 MB" in resp.json()["error"]["message"]
+        assert await Game.find_all().count() == 0
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_game_waits_for_engine_memory_held_by_another() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=2, engine_memory_mb=400)
+    try:
+        async with _client() as client:
+            mem = {"white_memory_mb": 150, "black_memory_mb": 150}
+            first = (
+                await _start(client, headers, engine, conn.runner_id, **mem)
+            ).json()
+            resp = await _start(client, headers, engine, conn.runner_id, **mem)
+        waiting = resp.json()["id"]
+        # Two slots, but two games of 300 MiB are over 400.
+        assert conn.active_games == 1
+        assert await _status(waiting) == GameStatus.PENDING
+
+        await factories.finish_game(
+            UUID(first["id"]), GameEndEvent(result="1-0", status=GameStatus.ENDED)
+        )
+        assert await _status(waiting) == GameStatus.PLAYING
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_queued_game_the_runner_could_never_hold_is_aborted() -> None:
+    """Its runner came back with a smaller budget than the game was made for."""
+    _, user, engine, version = await _setup()
+    runner_id = uuid4()
+    doc = await games.build_game(
+        engine,
+        engine,
+        version,
+        version,
+        tc=TimeControl("10+0.1"),
+        creator=user,
+        white_memory_mb=256,
+        black_memory_mb=256,
+        runner_id=runner_id,
+    ).insert()
+
+    conn = connections.mark_online(runner_id, max_games=1, engine_memory_mb=256)
+    dispatch.start_worker(conn)
+    try:
+        await signals.drain()
+        aborted = await Game.get(doc.id)
+        assert aborted is not None
+        assert aborted.status == GameStatus.ABORTED
+        assert aborted.abort_reason == AbortReason.OVER_MEMORY_BUDGET
     finally:
         _cleanup(conn)
 

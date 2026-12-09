@@ -102,6 +102,8 @@ async def _game(
         white_version_name=white.version,
         black_version_name=black.version,
         tc=TimeControl(tc),
+        white_memory_mb=64,
+        black_memory_mb=64,
         creator=w_engine.owner,
         tournament=Tournament.link_from_id(uuid4()) if rated else None,
         rated=rated,

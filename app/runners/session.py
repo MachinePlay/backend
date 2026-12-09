@@ -39,16 +39,21 @@ async def runner_session(ws: WebSocket) -> None:
         return
 
     runner = await connections.take_over(
-        hello.runner_id, hello.max_games, hello.protocol, hello.draining
+        hello.runner_id,
+        hello.max_games,
+        hello.protocol,
+        hello.draining,
+        hello.engine_memory_mb,
     )
     try:
         logger.info(
-            "runner connected id=%s name=%s owner=%s max_games=%d games=%d "
-            "machineplay=%s draining=%s",
+            "runner connected id=%s name=%s owner=%s max_games=%d "
+            "engine_memory_mb=%s games=%d machineplay=%s draining=%s",
             hello.runner_id,
             doc.name,
             user.login,
             hello.max_games,
+            hello.engine_memory_mb,
             len(hello.games),
             hello.version,
             hello.draining,
@@ -106,20 +111,21 @@ async def reconcile(runner: RunnerConnection, listed: list[UUID]) -> None:
     """Converge on the games the runner says it has: adopt those it plays for
     us, stop the rest, and abort ours it doesn't list (STREAMING.md, P2)."""
     playing = {
-        doc.id
+        doc.id: doc
         for doc in await Game.find(
             ref_field(Game.runner) == runner.runner_id,
             Game.status == GameStatus.PLAYING,
         ).to_list()
     }
     for game_id in listed:
-        if game_id in playing:
-            live.adopt(game_id, runner)
+        if (doc := playing.get(game_id)) is not None:
+            live.adopt(doc, runner)
         else:
-            # Its containers hold a slot until the runner reports them gone.
-            runner.track_game(game_id)
+            # Its containers hold a slot until the runner reports them gone;
+            # their memory is unknown, and they go soon.
+            runner.track_game(game_id, 0)
             runner.stop_game(game_id)
-    for game_id in playing.difference(listed):
+    for game_id in playing.keys() - set(listed):
         await abort_game(game_id, AbortReason.RUNNER_RESTARTED)
 
 

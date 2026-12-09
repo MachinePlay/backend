@@ -103,15 +103,20 @@ def _entries(*engines: Engine) -> list[TournamentEntry]:
     return [TournamentEntry(engine_id=e.id) for e in engines]
 
 
-async def _online_runner(user: User, max_games: int) -> connections.RunnerConnection:
+async def _online_runner(
+    user: User, max_games: int, engine_memory_mb: int | None = None
+) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(),
         owner=user,
         owner_login=user.login,
         name="box",
         max_games=max_games,
+        engine_memory_mb=engine_memory_mb,
     ).insert()
-    conn = connections.mark_online(doc.id, max_games=max_games)
+    conn = connections.mark_online(
+        doc.id, max_games=max_games, engine_memory_mb=engine_memory_mb
+    )
     dispatch.start_worker(conn)
     return conn
 
@@ -178,7 +183,15 @@ async def test_a_single_game_takes_the_next_slot_ahead_of_a_tournament() -> None
         [first] = await Game.find(Game.status == GameStatus.PLAYING).to_list()
         wv = await engines.resolve_version(e1, None)
         single = await games.build_game(
-            e1, e1, wv, wv, TimeControl("10+0.1"), user, runner_id=conn.runner_id
+            e1,
+            e1,
+            wv,
+            wv,
+            TimeControl("10+0.1"),
+            user,
+            64,
+            64,
+            runner_id=conn.runner_id,
         ).insert()
         signals.runner_due(conn.runner_id)
         await signals.drain()
@@ -220,6 +233,49 @@ async def test_create_rejects_offline_runner() -> None:
     # A rejected create leaves nothing behind.
     assert await Tournament.find_all().count() == 0
     assert await Game.find_all().count() == 0
+
+
+async def test_every_pairing_must_fit_the_runners_engine_memory() -> None:
+    user = await User(github_id=3, login="cleo").insert()
+    big, mid, small = [await _engine(user, n) for n in ("big", "mid", "small")]
+    entries = [
+        TournamentEntry(engine_id=big.id, memory_mb=400),
+        TournamentEntry(engine_id=mid.id, memory_mb=300),
+        TournamentEntry(engine_id=small.id, memory_mb=100),
+    ]
+    conn = await _online_runner(user, max_games=1, engine_memory_mb=600)
+    try:
+        with pytest.raises(InvalidError, match="700 MB"):
+            await factories.create_tournament(
+                user,
+                TournamentCreateRequest(
+                    name="cup",
+                    format=TournamentFormat.ROUND_ROBIN,
+                    entries=entries,
+                    runner_id=conn.runner_id,
+                ),
+            )
+        assert await Tournament.find_all().count() == 0
+
+        # A gauntlet never pairs big with mid.
+        tour = await factories.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="gauntlet",
+                format=TournamentFormat.GAUNTLET,
+                entries=entries,
+                gauntlet_head_index=2,
+                runner_id=conn.runner_id,
+            ),
+        )
+        assert [p.memory_mb for p in tour.participants] == [400, 300, 100]
+        game = await Game.find_one(
+            ref_field(Game.tournament) == tour.id, ref_field(Game.white) == big.id
+        )
+        assert game is not None
+        assert (game.white_memory_mb, game.black_memory_mb) == (400, 100)
+    finally:
+        _cleanup(conn)
 
 
 async def test_gauntlet_requires_head_among_participants() -> None:
@@ -732,7 +788,7 @@ async def _pending_game(user: User) -> tuple[Game, EngineVersion, EngineVersion]
     a, b = await _engine(user, "a"), await _engine(user, "b")
     wv = await engines.resolve_version(a, None)
     bv = await engines.resolve_version(b, None)
-    doc = games.build_game(a, b, wv, bv, TimeControl("10+0.1"), user)
+    doc = games.build_game(a, b, wv, bv, TimeControl("10+0.1"), user, 64, 64)
     return await doc.insert(), wv, bv
 
 

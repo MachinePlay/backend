@@ -17,6 +17,8 @@ class Runner(UUIDDocument):
     description: str = ""
     # Last reported in the runner's hello; shown while it is offline.
     max_games: int = 0
+    # MiB its engines may hold together; None before protocol 1.3.
+    engine_memory_mb: int | None = None
     hardware: HardwareInfo | None = None
     protocol: str | None = None
     # The machineplay package's.

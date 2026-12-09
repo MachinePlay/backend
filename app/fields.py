@@ -3,7 +3,7 @@
 import re
 from typing import Annotated, Any, Self
 
-from pydantic import AfterValidator, GetCoreSchemaHandler, StringConstraints
+from pydantic import AfterValidator, Field, GetCoreSchemaHandler, StringConstraints
 from pydantic_core import CoreSchema, core_schema
 
 
@@ -79,3 +79,8 @@ def _check_bounds(tc: TimeControl) -> TimeControl:
 # For new games only: bounds on the documents' own type would make tightening
 # them break loading old games.
 PlayableTimeControl = Annotated[TimeControl, AfterValidator(_check_bounds)]
+
+# MiB one engine's container may hold, swap included. The runner's budget
+# (`ENGINE_MEMORY_MB`) bounds what its games' engines hold together.
+EngineMemory = Annotated[int, Field(ge=16, le=16384)]
+DEFAULT_ENGINE_MEMORY_MB = 256

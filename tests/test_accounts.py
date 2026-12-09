@@ -113,6 +113,8 @@ async def test_delete_account_aborts_the_games_it_queued_on_other_runners(
             version,
             tc=TimeControl("10+0.1"),
             creator=alice,
+            white_memory_mb=64,
+            black_memory_mb=64,
             runner_id=conn.runner_id,
         ).insert()
 

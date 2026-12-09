@@ -146,7 +146,7 @@ search or log line, so a game's first move is ply 0.
 
 | Direction | Message | Effect |
 | --- | --- | --- |
-| → backend | `hello` | first frame: protocol and package version, runner id, hostname, `max_games`, hardware, the games it holds (1.1), and whether it is draining (1.2) |
+| → backend | `hello` | first frame: protocol and package version, runner id, hostname, `max_games`, hardware, the games it holds (1.1), whether it is draining (1.2), and the MiB its engines may hold together (1.3) |
 | → backend | `draining` | it takes no new games and exits once its games end (1.2); resent on every connect while it lasts |
 | → backend | `telemetry` | CPU/RAM every 2 s, never persisted |
 | → backend | `refuse_game` | the runner won't play a `start_game`; back to `PENDING`, no wake-up |
@@ -156,7 +156,7 @@ search or log line, so a game's first move is ply 0.
 | → backend | `uci_log` | transcript lines; the last 100 are saved when the game ends |
 | → backend | `game_end` | a result (`1-0`, `0-1`, `1/2-1/2`), termination, PGN → `ENDED` |
 | → backend | `game_abort` | a code and maybe a detail → `ABORTED`. A code the backend doesn't know still aborts, with no `abort_reason` |
-| → runner | `start_game` | both images by digest, base and increment in seconds, opening moves. A no-op for a game the runner already has |
+| → runner | `start_game` | both images by digest with each container's memory limit (1.3), base and increment in seconds, opening moves. A no-op for a game the runner already has |
 | → runner | `stop_game` | cancel the game task, remove containers, answer `game_abort` `stopped` |
 | → runner | `game_end_ack` | the backend has stored that game's `game_end` or `game_abort`, or has no use for it (1.1) |
 
@@ -299,8 +299,14 @@ A finished game never comes back: a retry is a new `Game` (P3).
   single games are not retried.
 - **Ratings** have one global worker, woken by every result. A tournament's last
   pass rates before marking it `COMPLETED`, since its page stops polling then.
-- **Capacity** is `RunnerConnection._game_ids`, filled by the runner's worker and by
-  reconciling.
+- **Capacity** is `RunnerConnection._games`, filled by the runner's worker and by
+  reconciling: a slot per game, and both engines' memory limits, chosen by the
+  game's creator, out of the runner's `engine_memory_mb`. A game or tournament
+  with a pairing over that budget is refused at creation (422). The worker leaves a
+  game that doesn't fit beside the running ones, and the queue behind it, for the
+  next wake-up, and aborts one that never could (`over_memory_budget`), as after
+  the runner came back with a smaller budget. A runner before 1.3 reports none
+  and caps every engine at 512 MiB itself; only its slots count.
 - The runner maps a slot to a CPU core; both engines of a game share it.
 
 ## 5. Decisions

@@ -8,7 +8,7 @@ from uuid import UUID
 from machineplay import schemas
 from machineplay.schemas import PROTOCOL, protocol_tuple
 
-from app.exceptions import RunnerUnavailableError
+from app.exceptions import InvalidError, RunnerUnavailableError
 from app.runners.schemas import RunnerLiveEvent, RunnerTelemetry
 from app.streaming.streams import Broadcast
 from app.ws import Outbox
@@ -27,7 +27,7 @@ runner_stream = RunnerStream()
 
 class RunnerConnection:
     """Live state of one connected runner: its command queue and the games
-    holding its slots."""
+    holding its slots and engine memory."""
 
     def __init__(
         self,
@@ -35,9 +35,12 @@ class RunnerConnection:
         max_games: int,
         protocol: str = PROTOCOL,
         draining: bool = False,
+        engine_memory_mb: int | None = None,
     ):
         self.runner_id = runner_id
         self.max_games = max_games
+        # None: a runner before 1.3, which caps each engine at 512 MiB itself.
+        self.engine_memory_mb = engine_memory_mb
         # It plays out its games and gets no new ones.
         self.draining = draining
         # P8: a command goes only to a runner whose minor knows it.
@@ -45,7 +48,8 @@ class RunnerConnection:
         self.outbox: Outbox[schemas.BackendMessage] = Outbox()
         # Set once its session has finished, cleanup included.
         self.ended = asyncio.Event()
-        self._game_ids: set[UUID] = set()
+        # Each game's engine memory, in MiB.
+        self._games: dict[UUID, int] = {}
         # Stopped, but still holding a slot until the runner reports the end:
         # its containers outlive the abort.
         self._stopping: set[UUID] = set()
@@ -53,31 +57,53 @@ class RunnerConnection:
 
     @property
     def active_games(self) -> int:
-        return len(self._game_ids)
+        return len(self._games)
 
     def is_full(self) -> bool:
-        return len(self._game_ids) >= self.max_games
+        return len(self._games) >= self.max_games
+
+    def can_hold(self, memory_mb: int) -> bool:
+        """Whether a game whose engines need `memory_mb` fits on an idle runner."""
+        return self.engine_memory_mb is None or memory_mb <= self.engine_memory_mb
+
+    def has_memory_for(self, memory_mb: int) -> bool:
+        """Whether such a game fits beside the games it is playing."""
+        held = sum(self._games.values())
+        return (
+            self.engine_memory_mb is None or held + memory_mb <= self.engine_memory_mb
+        )
+
+    def check_memory(self, memory_mb: int) -> None:
+        if not self.can_hold(memory_mb):
+            raise InvalidError(
+                f"a game's engines need {memory_mb} MB together; this runner lets "
+                f"its engines hold {self.engine_memory_mb} MB",
+                details={
+                    "memory_mb": memory_mb,
+                    "engine_memory_mb": self.engine_memory_mb,
+                },
+            )
 
     def is_playing(self, game_id: UUID) -> bool:
-        return game_id in self._game_ids and game_id not in self._stopping
+        return game_id in self._games and game_id not in self._stopping
 
     def is_stopping(self, game_id: UUID) -> bool:
         return game_id in self._stopping
 
-    def track_game(self, game_id: UUID) -> None:
-        self._game_ids.add(game_id)
+    def track_game(self, game_id: UUID, memory_mb: int) -> None:
+        self._games[game_id] = memory_mb
 
     def stop_game(self, game_id: UUID) -> None:
         self._stopping.add(game_id)
         self.outbox.send(schemas.StopGame(game_id=game_id))
 
     def untrack_game(self, game_id: UUID) -> None:
-        self._game_ids.discard(game_id)
+        self._games.pop(game_id, None)
         self._stopping.discard(game_id)
 
     def game_ids(self) -> list[UUID]:
         """The games it is playing, not those it is stopping."""
-        return list(self._game_ids - self._stopping)
+        return [g for g in self._games if g not in self._stopping]
 
     def update_telemetry(self, telemetry: RunnerTelemetry) -> None:
         self.latest_telemetry = telemetry
@@ -114,9 +140,13 @@ async def live_events() -> AsyncIterator[RunnerLiveEvent]:
 
 
 def mark_online(
-    runner_id: UUID, max_games: int, protocol: str = PROTOCOL, draining: bool = False
+    runner_id: UUID,
+    max_games: int,
+    protocol: str = PROTOCOL,
+    draining: bool = False,
+    engine_memory_mb: int | None = None,
 ) -> RunnerConnection:
-    conn = RunnerConnection(runner_id, max_games, protocol, draining)
+    conn = RunnerConnection(runner_id, max_games, protocol, draining, engine_memory_mb)
     _online[runner_id] = conn
     runner_stream.broadcast(live_event(conn))
     return conn
@@ -127,7 +157,11 @@ REPLACED = "replaced by a newer connection of this runner"
 
 
 async def take_over(
-    runner_id: UUID, max_games: int, protocol: str, draining: bool
+    runner_id: UUID,
+    max_games: int,
+    protocol: str,
+    draining: bool,
+    engine_memory_mb: int | None = None,
 ) -> RunnerConnection:
     """Online as the runner's only connection. An older one, often a socket
     not yet noticed dead, is closed and its session waited out first, so two
@@ -136,7 +170,7 @@ async def take_over(
         while (old := _online.get(runner_id)) is not None:
             old.outbox.close(REPLACED)
             await old.ended.wait()
-        return mark_online(runner_id, max_games, protocol, draining)
+        return mark_online(runner_id, max_games, protocol, draining, engine_memory_mb)
 
 
 def mark_draining(conn: RunnerConnection) -> None:

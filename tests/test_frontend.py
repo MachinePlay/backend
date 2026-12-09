@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from app.books.service import NO_BOOK
+from app.fields import DEFAULT_ENGINE_MEMORY_MB
 from app.main import app
 from app.ratings import service as ratings
 from app.tournaments import standings
@@ -80,4 +81,5 @@ def test_frontend_mirrors_match() -> None:
         "RAPID_UNDER_SECONDS": ratings.RAPID_UNDER_SECONDS,
         "ETA_MOVES_PER_SIDE": standings.ETA_MOVES_PER_SIDE,
         "ETA_STARTUP_SECONDS": standings.ETA_STARTUP_SECONDS,
+        "DEFAULT_ENGINE_MEMORY_MB": DEFAULT_ENGINE_MEMORY_MB,
     }

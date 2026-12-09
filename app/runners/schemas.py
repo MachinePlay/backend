@@ -26,6 +26,8 @@ class RunnerOut(ResponseModel):
     # Online, finishing its games before it stops; it takes no new ones.
     draining: bool = False
     max_games: int
+    # MiB its engines may hold together; None: unbounded, an older runner.
+    engine_memory_mb: int | None = None
     active_games: int = 0
     last_seen_at: datetime | None = None
     # `telemetry` is the last live sample, present only while online.

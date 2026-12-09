@@ -34,6 +34,8 @@ class TournamentParticipant(BaseModel):
     engine_name: str
     version: Link[EngineVersion]
     version_name: str
+    # MiB its container may hold in each of its games.
+    memory_mb: int
 
     # Beanie stores a whole Document assigned to a Link in an embedded model.
     @field_validator("engine", "version", mode="before")

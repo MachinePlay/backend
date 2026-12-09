@@ -11,15 +11,15 @@ from app.streaming.streams import LiveGame, game_registry, live_stream
 
 
 def go_live(doc: Game, conn: RunnerConnection) -> None:
-    conn.track_game(doc.id)
+    conn.track_game(doc.id, doc.memory_mb)
     game_registry.register_game(doc.id, conn.runner_id)
 
 
-def adopt(game_id: UUID, conn: RunnerConnection) -> None:
+def adopt(doc: Game, conn: RunnerConnection) -> None:
     """A game the runner kept playing while it was away."""
-    conn.track_game(game_id)
-    if game_id not in game_registry.registry:
-        game_registry.register_game(game_id, conn.runner_id)
+    conn.track_game(doc.id, doc.memory_mb)
+    if doc.id not in game_registry.registry:
+        game_registry.register_game(doc.id, conn.runner_id)
 
 
 async def restore() -> None:

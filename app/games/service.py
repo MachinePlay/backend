@@ -33,6 +33,8 @@ def build_game(
     black_version: EngineVersion,
     tc: TimeControl,
     creator: User,
+    white_memory_mb: int,
+    black_memory_mb: int,
     runner_id: UUID | None = None,
     tournament: Tournament | None = None,
     tournament_seq: int | None = None,
@@ -59,6 +61,8 @@ def build_game(
         book=book,
         opening_moves=opening_moves or [],
         tc=tc,
+        white_memory_mb=white_memory_mb,
+        black_memory_mb=black_memory_mb,
     )
 
 
@@ -73,6 +77,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
     black_version = await resolve_version(black, payload.black_version_id)
 
     runner = connections.get_available(payload.runner_id)
+    runner.check_memory(payload.white_memory_mb + payload.black_memory_mb)
     queued = await Game.find(
         Game.status == GameStatus.PENDING,
         ref_field(Game.tournament) == None,
@@ -93,6 +98,8 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
         black_version,
         tc=payload.tc,
         creator=user,
+        white_memory_mb=payload.white_memory_mb,
+        black_memory_mb=payload.black_memory_mb,
         runner_id=runner.runner_id,
         book=book.slug if book is not None else None,
         opening_moves=opening,

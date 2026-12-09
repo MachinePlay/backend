@@ -49,6 +49,8 @@ class AbortReason(StrEnum):
     WALLCLOCK_TIMEOUT = auto()
     ENGINE_FAILED = auto()
     RUNNER_ERROR = auto()
+    # The engines' limits add up to more than the runner lets engines hold.
+    OVER_MEMORY_BUDGET = auto()
 
     @property
     def retryable(self) -> bool:
@@ -93,6 +95,9 @@ class GameFields(BaseModel):
     creator: Link[User]
     runner: Link[Runner] | None = None
     tc: TimeControl
+    # Each engine's memory limit in MiB, chosen by the game's creator.
+    white_memory_mb: int
+    black_memory_mb: int
     # `tournament_seq` is the game's index in the pairing order (interleaved by
     # round). Pairings are inserted in one batch, so `created_at` can't order them.
     tournament: Link[Tournament] | None = None
@@ -149,6 +154,11 @@ class GameFields(BaseModel):
     @property
     def tournament_id(self) -> UUID | None:
         return ref_id(self.tournament) if self.tournament is not None else None
+
+    @property
+    def memory_mb(self) -> int:
+        """What the game holds of its runner's engine memory."""
+        return self.white_memory_mb + self.black_memory_mb
 
     @property
     def book_plies(self) -> int:

@@ -24,6 +24,7 @@ async def upsert_on_connect(user: User, hello: schemas.Hello) -> Runner | None:
     """
     reported = {
         "max_games": hello.max_games,
+        "engine_memory_mb": hello.engine_memory_mb,
         "hardware": hello.hardware,
         "protocol": hello.protocol,
         "version": hello.version,
@@ -83,6 +84,7 @@ def _to_out(doc: Runner, games_played: int = 0) -> RunnerOut:
         online=conn is not None,
         draining=conn is not None and conn.draining,
         max_games=doc.max_games,
+        engine_memory_mb=doc.engine_memory_mb,
         active_games=conn.active_games if conn is not None else 0,
         last_seen_at=doc.last_seen_at,
         hardware=doc.hardware,

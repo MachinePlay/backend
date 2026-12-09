@@ -35,11 +35,13 @@ def _start_command(
             name=doc.white_name,
             repository=white_version.image_repository,
             digest=white_version.image_digest,
+            memory_mb=doc.white_memory_mb,
         ),
         black=schemas.EngineImage(
             name=doc.black_name,
             repository=black_version.image_repository,
             digest=black_version.image_digest,
+            memory_mb=doc.black_memory_mb,
         ),
         base=doc.tc.base,
         increment=doc.tc.inc,
@@ -69,6 +71,15 @@ async def schedule_game(
                 "runner_id": str(runner.runner_id),
                 "active_games": runner.active_games,
                 "max_games": runner.max_games,
+            },
+        )
+    if not runner.has_memory_for(doc.memory_mb):
+        raise RunnerUnavailableError(
+            "runner's engine memory is taken",
+            details={
+                "runner_id": str(runner.runner_id),
+                "memory_mb": doc.memory_mb,
+                "engine_memory_mb": runner.engine_memory_mb,
             },
         )
     live.go_live(doc, runner)
@@ -118,6 +129,8 @@ _CARRIED = [
     "creator",
     "runner",
     "tc",
+    "white_memory_mb",
+    "black_memory_mb",
     "tournament",
     "tournament_seq",
     "rated",
@@ -161,7 +174,9 @@ async def _fill(
 ) -> None:
     """Schedule the PENDING games matching `queue`, in `order`, until the
     runner is full. Limited: thousands may be pending. Each game is tried once
-    per pass, so one the runner refuses waits for the next wake-up."""
+    per pass, so one the runner refuses waits for the next wake-up, as does the
+    queue behind a game its free engine memory can't take yet. A game the
+    runner could never hold is aborted."""
     tried: list[UUID] = []
     while not conn.is_full() and not conn.draining:
         pending = (
@@ -183,6 +198,11 @@ async def _fill(
             if wv is None or bv is None:
                 await lifecycle.abort_pending(
                     Game.id == doc.id, reason=AbortReason.ENGINE_VERSION_MISSING
+                )
+                continue
+            if not conn.can_hold(doc.memory_mb):
+                await lifecycle.abort_pending(
+                    Game.id == doc.id, reason=AbortReason.OVER_MEMORY_BUDGET
                 )
                 continue
             tried.append(doc.id)

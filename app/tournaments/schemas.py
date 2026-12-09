@@ -6,7 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.books import service as books
 from app.config import settings
-from app.fields import PlayableTimeControl, stripped
+from app.fields import (
+    DEFAULT_ENGINE_MEMORY_MB,
+    EngineMemory,
+    PlayableTimeControl,
+    stripped,
+)
 from app.games.models import GameStatus
 from app.games.schemas import GameOut
 from app.ratings.models import Rating, RatingCategory
@@ -23,6 +28,7 @@ class TournamentEntry(BaseModel):
     engine_id: UUID
     # Defaults to the engine's latest.
     version_id: UUID | None = None
+    memory_mb: EngineMemory = DEFAULT_ENGINE_MEMORY_MB
 
 
 class TournamentCreateRequest(BaseModel):
@@ -72,6 +78,7 @@ class TournamentParticipantOut(ResponseModel):
     engine_name: str
     version_id: UUID
     version_name: str
+    memory_mb: int
 
 
 class StandingRow(ResponseModel):

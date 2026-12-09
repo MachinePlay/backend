@@ -6,7 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.books import service as books
 from app.config import settings
-from app.fields import PlayableTimeControl, TimeControl
+from app.fields import (
+    DEFAULT_ENGINE_MEMORY_MB,
+    EngineMemory,
+    PlayableTimeControl,
+    TimeControl,
+)
 from app.games.models import GameStatus, Score
 from app.ratings import service as ratings
 from app.ratings.models import Rating, RatingCategory, RatingChange
@@ -23,6 +28,8 @@ class StartGameRequest(BaseModel):
     tc: PlayableTimeControl = Field(default_factory=lambda: settings.tc)
     # Book slug; "none" plays from the initial position.
     book: str = books.DEFAULT_SLUG
+    white_memory_mb: EngineMemory = DEFAULT_ENGINE_MEMORY_MB
+    black_memory_mb: EngineMemory = DEFAULT_ENGINE_MEMORY_MB
 
 
 class StartGameResponse(ResponseModel):
@@ -51,6 +58,8 @@ class GameOut(ResponseModel):
     white_clock: float
     black_clock: float
     tc: TimeControl
+    white_memory_mb: int
+    black_memory_mb: int
     creator_id: UUID
     runner_id: UUID | None = None
     tournament_id: UUID | None = None

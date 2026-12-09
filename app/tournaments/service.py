@@ -61,6 +61,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
                 engine_name=engine.name,
                 version=version,
                 version_name=version.version,
+                memory_mb=entry.memory_mb,
             )
         )
 
@@ -72,6 +73,12 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
         order = gauntlet_order(n, head, payload.games_per_pairing)
     else:
         order = round_robin_order(n, payload.games_per_pairing)
+    runner.check_memory(
+        max(
+            participants[p.white].memory_mb + participants[p.black].memory_mb
+            for p in order
+        )
+    )
 
     tour = Tournament(
         name=payload.name,
@@ -99,6 +106,8 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
                 versions_ordered[pairing.black],
                 tc=payload.tc,
                 creator=user,
+                white_memory_mb=participants[pairing.white].memory_mb,
+                black_memory_mb=participants[pairing.black].memory_mb,
                 runner_id=runner.runner_id,
                 tournament=tour,
                 tournament_seq=seq,

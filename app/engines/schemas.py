@@ -142,6 +142,10 @@ class EngineUpdateRequest(BaseModel):
     license: License | None = None
 
 
+class EngineTransferRequest(BaseModel):
+    new_owner: Annotated[str, Lowercase]
+
+
 class EngineVersionUpdateRequest(BaseModel):
     # Renaming only moves the label: games and tournaments keep the string they
     # recorded.

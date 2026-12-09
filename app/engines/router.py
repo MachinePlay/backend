@@ -11,6 +11,7 @@ from app.engines.schemas import (
     EngineOut,
     EngineRegisterRequest,
     EngineRegisterResponse,
+    EngineTransferRequest,
     EngineUpdateRequest,
     EngineVersionUpdateRequest,
 )
@@ -61,6 +62,19 @@ async def update_engine(
 async def delete_engine(user: CurrentUser, engine: PathEngine) -> None:
     """Delete an engine, its versions, and its registry images (owner/admin)."""
     await engines.delete_engine(user, engine)
+
+
+@router.post("/user/{login}/{engine_name}/transfer", response_model=EngineDetailOut)
+async def transfer_engine(
+    payload: EngineTransferRequest,
+    user: CurrentUser,
+    engine: PathEngine,
+) -> EngineDetailOut:
+    """Give an engine, with its versions, images, ratings and games, to another
+    account (owner or admin). Refused while it has games pending or playing."""
+    return await engine_queries.detail(
+        await engines.transfer_engine(user, engine, payload.new_owner)
+    )
 
 
 @router.patch(

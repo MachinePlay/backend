@@ -297,6 +297,149 @@ async def test_delete_engine_keeps_manifests_other_versions_still_reference(
     assert manifest_deletes == [("alice/sf", "sha256:unique")]
 
 
+@pytest.fixture
+def image_copies(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
+    calls: list[tuple[str, str, str]] = []
+
+    async def fake(source: str, target: str, digest: str) -> None:
+        calls.append((source, target, digest))
+
+    monkeypatch.setattr(settings, "registry_api_url", "http://registry")
+    monkeypatch.setattr("app.registry.service.copy_image", fake)
+    return calls
+
+
+async def test_transfer_engine_moves_versions_images_and_games(
+    image_copies: list[tuple[str, str, str]],
+    manifest_deletes: list[tuple[str, str]],
+) -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    await User(github_id=2, login="bob").insert()
+    # A renamed engine's older versions sit in the repository of its old name.
+    engine = await _engine_with_version(alice, "sf", repository="alice/oldsf")
+    await EngineVersion(
+        engine=engine,
+        version="v2",
+        image_repository="alice/sf",
+        image_digest="sha256:bbb",
+    ).insert()
+    other = await _engine_with_version(alice, "lc0")
+    game = await _game(engine, other, GameStatus.ENDED).insert()
+
+    async with _client(as_user=alice) as client:
+        resp = await client.post("/user/alice/sf/transfer", json={"new_owner": "Bob"})
+        assert resp.status_code == 200
+        assert resp.json()["owner_login"] == "bob"
+        assert (await client.get("/user/alice/sf")).status_code == 404
+        assert len((await client.get("/user/bob/sf")).json()["games"]) == 1
+
+    assert sorted(image_copies) == [
+        ("alice/oldsf", "bob/sf", "sha256:aaa"),
+        ("alice/sf", "bob/sf", "sha256:bbb"),
+    ]
+    versions = await EngineVersion.find(
+        ref_field(EngineVersion.engine) == engine.id
+    ).to_list()
+    assert {(v.image_repository, v.image_digest) for v in versions} == {
+        ("bob/sf", "sha256:aaa"),
+        ("bob/sf", "sha256:bbb"),
+    }
+    assert sorted(manifest_deletes) == [
+        ("alice/oldsf", "sha256:aaa"),
+        ("alice/sf", "sha256:bbb"),
+    ]
+    assert await Game.get(game.id) is not None
+
+
+async def test_transfer_engine_requires_owner_or_admin(
+    image_copies: list[tuple[str, str, str]],
+    manifest_deletes: list[tuple[str, str]],
+) -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    bob = await User(github_id=2, login="bob").insert()
+    admin = await User(github_id=3, login="root", is_admin=True).insert()
+    await _engine_with_version(alice, "sf")
+    body = {"new_owner": "bob"}
+
+    async with _client() as client:
+        assert (
+            await client.post("/user/alice/sf/transfer", json=body)
+        ).status_code == 401
+    async with _client(as_user=bob) as client:
+        assert (
+            await client.post("/user/alice/sf/transfer", json=body)
+        ).status_code == 403
+    async with _client(as_user=admin) as client:
+        assert (
+            await client.post("/user/alice/sf/transfer", json=body)
+        ).status_code == 200
+    assert image_copies == [("alice/sf", "bob/sf", "sha256:aaa")]
+
+
+@pytest.mark.parametrize(
+    ("new_owner", "status"),
+    [("nobody", 422), ("alice", 422), ("bob", 409)],
+)
+async def test_transfer_engine_refused(
+    image_copies: list[tuple[str, str, str]],
+    manifest_deletes: list[tuple[str, str]],
+    new_owner: str,
+    status: int,
+) -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    bob = await User(github_id=2, login="bob").insert()
+    engine = await _engine_with_version(alice, "sf")
+    await _engine_with_version(bob, "sf")
+
+    async with _client(as_user=alice) as client:
+        resp = await client.post(
+            "/user/alice/sf/transfer", json={"new_owner": new_owner}
+        )
+
+    assert resp.status_code == status
+    assert (await _only_version(engine)).image_repository == "alice/sf"
+    assert not image_copies and not manifest_deletes
+
+
+async def test_transfer_engine_blocked_while_games_active(
+    image_copies: list[tuple[str, str, str]],
+    manifest_deletes: list[tuple[str, str]],
+) -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    await User(github_id=2, login="bob").insert()
+    engine = await _engine_with_version(alice, "sf")
+    other = await _engine_with_version(alice, "lc0")
+    await _game(other, engine, GameStatus.PENDING).insert()
+
+    async with _client(as_user=alice) as client:
+        resp = await client.post("/user/alice/sf/transfer", json={"new_owner": "bob"})
+
+    assert resp.status_code == 409
+    assert await Engine.find_one(Engine.owner_login == "alice", Engine.name == "sf")
+    assert not image_copies and not manifest_deletes
+
+
+async def test_transfer_engine_keeps_its_images_if_a_copy_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    manifest_deletes: list[tuple[str, str]],
+) -> None:
+    async def failing(source: str, target: str, digest: str) -> None:
+        raise RuntimeError("registry down")
+
+    monkeypatch.setattr(settings, "registry_api_url", "http://registry")
+    monkeypatch.setattr("app.registry.service.copy_image", failing)
+    alice = await User(github_id=1, login="alice").insert()
+    await User(github_id=2, login="bob").insert()
+    engine = await _engine_with_version(alice, "sf")
+
+    with pytest.raises(RuntimeError):
+        await engines.transfer_engine(alice, engine, "bob")
+
+    assert await Engine.find_one(Engine.owner_login == "alice", Engine.name == "sf")
+    assert (await _only_version(engine)).image_repository == "alice/sf"
+    assert manifest_deletes == []
+
+
 async def test_rename_version_owner() -> None:
     """A rename moves the label only: the image stays pinned where it was
     pushed, and a game that already played keeps the string it recorded."""

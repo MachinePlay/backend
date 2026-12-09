@@ -13,7 +13,7 @@ class UserOut(ResponseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    github_id: int
+    github_id: int | None
     login: str
     name: str | None
     avatar_url: str

@@ -31,6 +31,8 @@ machineplay's own `.env.example`.
 - `just test` runs the tests; they start their own MongoDB in Docker.
 - `uv run pre-commit install` sets up ruff and mypy on commit.
 - `just migrate` applies pending [migrations](migrations/README.md).
+- `uv run python -m app.service_account <handle>` creates an account nobody
+  signs in to, reserved handles allowed, and prints an API token for it.
 - [docs/STREAMING.md](docs/STREAMING.md) explains how games are streamed and
   dispatched.
 

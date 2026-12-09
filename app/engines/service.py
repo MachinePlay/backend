@@ -22,6 +22,7 @@ from app.games import queries as game_queries
 from app.games.models import Game, GameStatus
 from app.registry import service as registry
 from app.users.models import User
+from app.users.service import find_by_login
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,69 @@ async def edit_version(
     return version
 
 
+async def _refuse_if_active(engine: Engine, action: str) -> None:
+    active = await Game.find(
+        game_queries.involving([engine.id]),
+        In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
+    ).count()
+    if active:
+        raise ConflictError(
+            f"can't {action}: it has {active} game(s) pending or playing; "
+            "cancel them or wait for them to finish"
+        )
+
+
+async def transfer_engine(user: User, engine: Engine, new_login: str) -> Engine:
+    """Give an engine, with its versions, ratings and games, to another account.
+
+    Each version's image is copied into the new owner's namespace under the
+    same digest, so game pins still hold. Refused while games are pending or
+    playing: they would pull from the old repository.
+    """
+    _require_owner(user, engine, "transfer an engine")
+    new_owner = await find_by_login(new_login)
+    if new_owner is None:
+        raise InvalidError(f"no user {new_login!r}")
+    if ref_id(engine.owner) == new_owner.id:
+        raise InvalidError(f"{new_owner.login} already owns this engine")
+    await _refuse_if_active(engine, "transfer this engine")
+    taken = f"{new_owner.login}/{engine.name} already exists"
+    if await Engine.find_one(
+        ref_field(Engine.owner) == new_owner.id, Engine.name == engine.name
+    ):
+        raise ConflictError(taken)
+
+    old_login = engine.owner_login
+    target = f"{new_owner.login.lower()}/{engine.name}"
+    versions = await EngineVersion.find(
+        ref_field(EngineVersion.engine) == engine.id
+    ).to_list()
+    if settings.registry_api_url:
+        for repository, digest in {
+            (v.image_repository, v.image_digest) for v in versions
+        }:
+            if repository != target:
+                await registry.copy_image(repository, target, digest)
+
+    engine.owner = new_owner
+    engine.owner_login = new_owner.login
+    with unique_or_conflict(taken):
+        await engine.save()
+    await EngineVersion.find(ref_field(EngineVersion.engine) == engine.id).update(
+        {"$set": {"image_repository": target}}
+    )
+    logger.info(
+        "transferred engine %s/%s id=%s to %s (%d versions)",
+        old_login,
+        engine.name,
+        engine.id,
+        new_owner.login,
+        len(versions),
+    )
+    await _delete_manifests([v for v in versions if v.image_repository != target])
+    return engine
+
+
 async def delete_version(user: User, engine: Engine, version_id: UUID) -> None:
     """Delete one version and, best effort, its registry image.
 
@@ -185,16 +249,7 @@ async def delete_engine(user: User, engine: Engine) -> None:
     """Delete an engine, its versions and, best effort, its registry images.
     Refused while it has games pending or playing."""
     _require_owner(user, engine, "delete an engine")
-    active = await Game.find(
-        game_queries.involving([engine.id]),
-        In(Game.status, [GameStatus.PENDING, GameStatus.PLAYING]),
-    ).count()
-    if active:
-        raise ConflictError(
-            f"engine has {active} game(s) pending or playing; "
-            "cancel them or wait for them to finish"
-        )
-
+    await _refuse_if_active(engine, "delete this engine")
     await _delete_engines([engine])
 
 

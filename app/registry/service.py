@@ -196,15 +196,66 @@ async def _blobs(
     return blobs
 
 
-def _auth(repository: str, action: str) -> dict[str, str]:
-    """A backend token for one action; none for dev's open registry, which has
-    no signing key."""
+async def copy_image(source: str, target: str, digest: str) -> None:
+    """Make `source@digest` pullable as `target@digest`: mount its blobs, which
+    copies no bytes, then put the same manifests, so the digest is unchanged."""
+    headers = _auth(target, "pull", "push", also_pull=source)
+    async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
+        await _copy_manifest(client, source, target, digest)
+    logger.info("copied %s@%s to %s", source, digest, target)
+
+
+async def _copy_manifest(
+    client: httpx.AsyncClient, source: str, target: str, digest: str
+) -> None:
+    resp = await client.get(
+        f"{settings.registry_api_url}/v2/{source}/manifests/{digest}",
+        headers={"Accept": MANIFEST_TYPES},
+    )
+    resp.raise_for_status()
+    manifest = resp.json()
+    for child in manifest.get("manifests", []):
+        await _copy_manifest(client, source, target, child["digest"])
+    for blob in [manifest.get("config"), *manifest.get("layers", [])]:
+        if blob:
+            await _mount_blob(client, source, target, blob["digest"])
+    put = await client.put(
+        f"{settings.registry_api_url}/v2/{target}/manifests/{digest}",
+        content=resp.content,
+        headers={"Content-Type": resp.headers["Content-Type"]},
+    )
+    put.raise_for_status()
+
+
+async def _mount_blob(
+    client: httpx.AsyncClient, source: str, target: str, digest: str
+) -> None:
+    resp = await client.post(
+        f"{settings.registry_api_url}/v2/{target}/blobs/uploads/",
+        params={"mount": digest, "from": source},
+    )
+    if resp.status_code == 201:
+        return
+    # 202 is the registry declining the mount and opening an upload instead.
+    if resp.status_code == 202 and "Location" in resp.headers:
+        await client.delete(
+            httpx.URL(settings.registry_api_url).join(resp.headers["Location"])
+        )
+    raise RuntimeError(
+        f"registry would not mount {digest} from {source} into {target}: "
+        f"{resp.status_code} {resp.text[:200]}"
+    )
+
+
+def _auth(repository: str, *actions: str, also_pull: str = "") -> dict[str, str]:
+    """A backend token for `repository` (and pulling `also_pull`); none for
+    dev's open registry, which has no signing key."""
     if settings.registry_auth_key_file is None and not settings.registry_auth_key:
         return {}
-    token, _ = make_token(
-        subject="machineplay-backend",
-        granted=[Access(type="repository", name=repository, actions=[action])],
-    )
+    granted = [Access(type="repository", name=repository, actions=list(actions))]
+    if also_pull:
+        granted.append(Access(type="repository", name=also_pull, actions=["pull"]))
+    token, _ = make_token(subject="machineplay-backend", granted=granted)
     return {"Authorization": f"Bearer {token}"}
 
 

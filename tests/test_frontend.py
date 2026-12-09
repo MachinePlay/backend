@@ -74,8 +74,10 @@ def test_frontend_mirrors_match() -> None:
         "NO_BOOK": NO_BOOK,
         "DELETED_LOGIN": DELETED_LOGIN,
         "CATEGORY_MOVES": ratings.CATEGORY_MOVES,
+        "ULTRABULLET_UNDER_SECONDS": ratings.ULTRABULLET_UNDER_SECONDS,
         "BULLET_UNDER_SECONDS": ratings.BULLET_UNDER_SECONDS,
         "BLITZ_UNDER_SECONDS": ratings.BLITZ_UNDER_SECONDS,
+        "RAPID_UNDER_SECONDS": ratings.RAPID_UNDER_SECONDS,
         "ETA_MOVES_PER_SIDE": standings.ETA_MOVES_PER_SIDE,
         "ETA_STARTUP_SECONDS": standings.ETA_STARTUP_SECONDS,
     }

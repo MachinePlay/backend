@@ -6,9 +6,11 @@ from app.ratings import glicko2
 
 
 class RatingCategory(StrEnum):
+    ULTRABULLET = "ultrabullet"
     BULLET = "bullet"
     BLITZ = "blitz"
     RAPID = "rapid"
+    CLASSICAL = "classical"
 
 
 class Rating(BaseModel):

@@ -797,8 +797,8 @@ async def test_week_delta_sums_the_latest_versions_changes_per_category() -> Non
         await g.insert()
 
     await rated(va.id, vb.id, "180+2", 20, -10)
-    await rated(vb.id, va.id, "120+1", 4, -8)
-    await rated(vb.id, va.id, "10+0.1", -3, 3)
+    await rated(vb.id, va.id, "300+3", 4, -8)
+    await rated(vb.id, va.id, "30+0.3", -3, 3)
     await rated(old_va, vb.id, "180+2", 100, -1)
     await rated(old_va, uuid4(), "180+2", 100, 100)
     # Rated with no change, as when the opponent's version was deleted.

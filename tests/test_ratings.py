@@ -43,14 +43,18 @@ def test_glickman_example() -> None:
 @pytest.mark.parametrize(
     ("tc", "expected"),
     [
-        ("10+0.1", RatingCategory.BULLET),
-        ("30+0.3", RatingCategory.BULLET),
-        ("60+1", RatingCategory.BLITZ),
-        ("180+2", RatingCategory.BLITZ),
-        ("300+3", RatingCategory.RAPID),
-        ("59", RatingCategory.BULLET),
-        ("60", RatingCategory.BLITZ),
-        ("300", RatingCategory.RAPID),
+        ("10+0.1", RatingCategory.ULTRABULLET),
+        ("29", RatingCategory.ULTRABULLET),
+        ("30", RatingCategory.BULLET),
+        ("60+1", RatingCategory.BULLET),
+        ("179", RatingCategory.BULLET),
+        ("180", RatingCategory.BLITZ),
+        ("300+3", RatingCategory.BLITZ),
+        ("480", RatingCategory.RAPID),
+        ("600+5", RatingCategory.RAPID),
+        ("1499", RatingCategory.RAPID),
+        ("1500", RatingCategory.CLASSICAL),
+        ("1800+20", RatingCategory.CLASSICAL),
     ],
 )
 def test_category_by_estimated_duration(tc: str, expected: RatingCategory) -> None:
@@ -204,14 +208,15 @@ async def test_categories_are_rated_independently(alice: User) -> None:
     a = await _version(alice, "a")
     b = await _version(alice, "b")
     await _game(a, b, "1-0", 1, tc="10+0.1")
-    await _game(a, b, "0-1", 2, tc="300+3")
+    await _game(a, b, "0-1", 2, tc="600+5")
 
     await ratings.rate_unrated()
 
     ra = await _ratings(a)
-    assert set(ra) == {RatingCategory.BULLET, RatingCategory.RAPID}
-    assert ra[RatingCategory.BULLET].mu > 1500 > ra[RatingCategory.RAPID].mu
-    assert ra[RatingCategory.BULLET].games == ra[RatingCategory.RAPID].games == 1
+    fast, slow = RatingCategory.ULTRABULLET, RatingCategory.RAPID
+    assert set(ra) == {fast, slow}
+    assert ra[fast].mu > 1500 > ra[slow].mu
+    assert ra[fast].games == ra[slow].games == 1
 
 
 async def test_ineligible_games_are_ignored(alice: User) -> None:
@@ -306,7 +311,7 @@ async def test_tournament_games_rate_on_finish(alice: User, rated: bool) -> None
 
         detail = await tournament_queries.tournament_detail(tour.id)
         assert detail.rated == rated
-        assert detail.rating_category == RatingCategory.BLITZ
+        assert detail.rating_category == RatingCategory.BULLET
         winner = detail.standings[0]
         if rated:
             assert winner.rating is not None and winner.rating.mu > 1500

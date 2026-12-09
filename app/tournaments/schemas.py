@@ -14,9 +14,9 @@ from app.schemas import ResponseModel
 from app.tournaments.models import TournamentFormat, TournamentStatus
 
 # Capped on total games, since round-robin pairings grow quadratically. A
-# finished game doc runs to ~30KB, and past ~2000 games elo error bars
-# (~±13) stop shrinking usefully.
-MAX_GAMES_PER_TOURNAMENT = 2000
+# finished game doc runs to ~30KB; 6000 is a round robin of the whole field
+# (52 entrants) at 4 games a pairing, plus headroom.
+MAX_GAMES_PER_TOURNAMENT = 6000
 
 
 class TournamentEntry(BaseModel):

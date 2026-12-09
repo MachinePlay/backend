@@ -908,7 +908,7 @@ async def test_rejects_more_games_than_the_tournament_cap() -> None:
     engines_ = [await _engine(user, n) for n in ("a", "b", "c", "d")]
     conn = await _online_runner(user, max_games=1)
     try:
-        # 6 pairings * 400 games = 2400, over the 2000 cap — even though no
+        # 6 pairings * 1001 games = 6006, over the 6000 cap — even though no
         # single pairing plays an outrageous number.
         with pytest.raises(ValidationError) as exc:
             await factories.create_tournament(
@@ -917,11 +917,11 @@ async def test_rejects_more_games_than_the_tournament_cap() -> None:
                     name="too big",
                     format=TournamentFormat.ROUND_ROBIN,
                     entries=_entries(*engines_),
-                    games_per_pairing=400,
+                    games_per_pairing=1001,
                     runner_id=conn.runner_id,
                 ),
             )
-        assert "2000" in str(exc.value)
+        assert "6000" in str(exc.value)
         # Nothing was inserted.
         assert (
             await Tournament.find(ref_field(Tournament.creator) == user.id).count() == 0

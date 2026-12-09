@@ -62,6 +62,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
                 version=version,
                 version_name=version.version,
                 memory_mb=entry.memory_mb,
+                options=list(entry.options),
             )
         )
 
@@ -79,6 +80,7 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
             for p in order
         )
     )
+    runner.check_options(*(p.options for p in participants))
 
     tour = Tournament(
         name=payload.name,
@@ -108,6 +110,8 @@ async def create_tournament(user: User, payload: TournamentCreateRequest) -> Tou
                 creator=user,
                 white_memory_mb=participants[pairing.white].memory_mb,
                 black_memory_mb=participants[pairing.black].memory_mb,
+                white_options=participants[pairing.white].options,
+                black_options=participants[pairing.black].options,
                 runner_id=runner.runner_id,
                 tournament=tour,
                 tournament_seq=seq,

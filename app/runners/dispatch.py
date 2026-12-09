@@ -36,12 +36,14 @@ def _start_command(
             repository=white_version.image_repository,
             digest=white_version.image_digest,
             memory_mb=doc.white_memory_mb,
+            options=doc.white_options,
         ),
         black=schemas.EngineImage(
             name=doc.black_name,
             repository=black_version.image_repository,
             digest=black_version.image_digest,
             memory_mb=doc.black_memory_mb,
+            options=doc.black_options,
         ),
         base=doc.tc.base,
         increment=doc.tc.inc,
@@ -131,6 +133,8 @@ _CARRIED = [
     "tc",
     "white_memory_mb",
     "black_memory_mb",
+    "white_options",
+    "black_options",
     "tournament",
     "tournament_seq",
     "rated",
@@ -203,6 +207,11 @@ async def _fill(
             if not conn.can_hold(doc.memory_mb):
                 await lifecycle.abort_pending(
                     Game.id == doc.id, reason=AbortReason.OVER_MEMORY_BUDGET
+                )
+                continue
+            if (doc.white_options or doc.black_options) and not conn.takes_options:
+                await lifecycle.abort_pending(
+                    Game.id == doc.id, reason=AbortReason.OPTIONS_UNSUPPORTED
                 )
                 continue
             tried.append(doc.id)

@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
+from machineplay.uci import EngineOption
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.documents import utcnow
@@ -115,6 +116,7 @@ class EngineVersionOut(ResponseModel):
     new_bytes: int | None = None
     image_repository: str
     image_digest: str
+    options: list[EngineOption]
     ratings: dict[RatingCategory, Rating]
     released_on: date
     created_at: datetime
@@ -161,6 +163,7 @@ class EngineRegisterRequest(BaseModel):
     digest: Digest
     # Up to 1 TiB; Mongo can't store past an int64.
     size_bytes: int = Field(default=0, ge=0, le=2**40)
+    options: Annotated[list[EngineOption], Field(max_length=500)]
     # Omitted: the upload day.
     released_on: ReleaseDate | None = None
 

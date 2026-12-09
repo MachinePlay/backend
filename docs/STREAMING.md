@@ -156,7 +156,7 @@ search or log line, so a game's first move is ply 0.
 | → backend | `uci_log` | transcript lines; the last 100 are saved when the game ends |
 | → backend | `game_end` | a result (`1-0`, `0-1`, `1/2-1/2`), termination, PGN → `ENDED` |
 | → backend | `game_abort` | a code and maybe a detail → `ABORTED`. A code the backend doesn't know still aborts, with no `abort_reason` |
-| → runner | `start_game` | both images by digest with each container's memory limit (1.3), base and increment in seconds, opening moves. A no-op for a game the runner already has |
+| → runner | `start_game` | both images by digest with each container's memory limit (1.3) and the UCI options to set (1.4), base and increment in seconds, opening moves. A no-op for a game the runner already has |
 | → runner | `stop_game` | cancel the game task, remove containers, answer `game_abort` `stopped` |
 | → runner | `game_end_ack` | the backend has stored that game's `game_end` or `game_abort`, or has no use for it (1.1) |
 
@@ -308,6 +308,11 @@ A finished game never comes back: a retry is a new `Game` (P3).
   the runner came back with a smaller budget. A runner before 1.3 reports none
   and caps every engine at 512 MiB itself; only its slots count.
 - The runner maps a slot to a CPU core; both engines of a game share it.
+- **UCI options** chosen for a game go only to a runner on 1.4 or later, which
+  would otherwise play without them: creation refuses such a runner (422), and the
+  worker aborts a queued game it meets on one (`options_unsupported`). The runner
+  aborts a game whose engine fastchess says lacks a chosen option or refused its
+  value (`invalid_option`), before the first move.
 
 ## 5. Decisions
 

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from uuid import UUID
 
 from machineplay import schemas
@@ -45,6 +45,7 @@ class RunnerConnection:
         self.draining = draining
         # P8: a command goes only to a runner whose minor knows it.
         self.acks_endings = protocol_tuple(protocol) >= (1, 1)
+        self.takes_options = protocol_tuple(protocol) >= (1, 4)
         self.outbox: Outbox[schemas.BackendMessage] = Outbox()
         # Set once its session has finished, cleanup included.
         self.ended = asyncio.Event()
@@ -82,6 +83,13 @@ class RunnerConnection:
                     "memory_mb": memory_mb,
                     "engine_memory_mb": self.engine_memory_mb,
                 },
+            )
+
+    def check_options(self, *options: Sequence[schemas.UciOption]) -> None:
+        if any(options) and not self.takes_options:
+            raise InvalidError(
+                "this runner's machineplay is too old for UCI options; its owner "
+                "needs to upgrade it"
             )
 
     def is_playing(self, game_id: UUID) -> bool:

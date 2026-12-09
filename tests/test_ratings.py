@@ -72,6 +72,7 @@ async def _version(owner: User, name: str, version: str = "v1") -> EngineVersion
         version=version,
         image_repository=f"{owner.login}/{name}",
         image_digest=f"sha256:{name}{version}",
+        options=[],
     ).insert()
     # Reloaded so `engine` is a Link, as everywhere outside this helper.
     fresh = await EngineVersion.get(doc.id)

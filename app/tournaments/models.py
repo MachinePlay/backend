@@ -5,6 +5,7 @@ from uuid import UUID
 
 from beanie import Document, Link
 from bson import DBRef
+from machineplay.schemas import UciOption
 from pydantic import BaseModel, Field, field_validator
 from pymongo import ASCENDING, IndexModel
 
@@ -36,6 +37,7 @@ class TournamentParticipant(BaseModel):
     version_name: str
     # MiB its container may hold in each of its games.
     memory_mb: int
+    options: list[UciOption] = Field(default_factory=list)
 
     # Beanie stores a whole Document assigned to a Link in an embedded model.
     @field_validator("engine", "version", mode="before")

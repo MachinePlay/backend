@@ -5,7 +5,7 @@ from uuid import uuid4
 import chess
 import pytest
 from bson import DBRef
-from machineplay.schemas import AbortCode, GameAbort, StartGame, StopGame
+from machineplay.schemas import AbortCode, GameAbort, StartGame, StopGame, UciOption
 from pydantic import ValidationError
 
 from app import signals
@@ -95,6 +95,7 @@ async def _engine(user: User, name: str) -> Engine:
         version="v1",
         image_repository=f"{user.login}/{name}",
         image_digest=f"sha256:{name}",
+        options=[],
     ).insert()
     return engine
 
@@ -235,6 +236,34 @@ async def test_create_rejects_offline_runner() -> None:
     assert await Game.find_all().count() == 0
 
 
+async def test_each_entrys_options_go_to_its_games() -> None:
+    user = await User(github_id=3, login="cleo").insert()
+    weak, strong = await _engine(user, "weak"), await _engine(user, "strong")
+    skill = UciOption(name="Skill Level", value="1")
+    conn = await _online_runner(user, max_games=1)
+    try:
+        tour = await factories.create_tournament(
+            user,
+            TournamentCreateRequest(
+                name="cup",
+                format=TournamentFormat.ROUND_ROBIN,
+                entries=[
+                    TournamentEntry(engine_id=weak.id, options=[skill]),
+                    TournamentEntry(engine_id=strong.id),
+                ],
+                runner_id=conn.runner_id,
+            ),
+        )
+        assert [p.options for p in tour.participants] == [[skill], []]
+        games_of = await Game.find(ref_field(Game.tournament) == tour.id).to_list()
+        assert sorted(
+            [(g.white_options, g.black_options) for g in games_of],
+            key=lambda pair: len(pair[0]),
+        ) == [([], [skill]), ([skill], [])]
+    finally:
+        _cleanup(conn)
+
+
 async def test_every_pairing_must_fit_the_runners_engine_memory() -> None:
     user = await User(github_id=3, login="cleo").insert()
     big, mid, small = [await _engine(user, n) for n in ("big", "mid", "small")]
@@ -333,6 +362,7 @@ async def test_same_engine_two_versions_are_distinct_participants() -> None:
         version="v2",
         image_repository="lily/a",
         image_digest="sha256:a2",
+        options=[],
     ).insert()
     conn = await _online_runner(user, max_games=2)
     try:
@@ -396,6 +426,7 @@ async def test_create_snapshots_chosen_version() -> None:
         version="v2",
         image_repository="jade/a",
         image_digest="sha256:a2",
+        options=[],
     ).insert()
     conn = await _online_runner(user, max_games=2)
     try:

@@ -3,6 +3,7 @@
 import re
 from typing import Annotated, Any, Self
 
+from machineplay.schemas import UciOption
 from pydantic import AfterValidator, Field, GetCoreSchemaHandler, StringConstraints
 from pydantic_core import CoreSchema, core_schema
 
@@ -84,3 +85,24 @@ PlayableTimeControl = Annotated[TimeControl, AfterValidator(_check_bounds)]
 # (`ENGINE_MEMORY_MB`) bounds what its games' engines hold together.
 EngineMemory = Annotated[int, Field(ge=16, le=16384)]
 DEFAULT_ENGINE_MEMORY_MB = 256
+
+
+_OPTION_NAME_RE = re.compile(r"[^=\r\n]{1,200}")
+_OPTION_VALUE_RE = re.compile(r"[^\r\n]{0,1000}")
+
+
+def _check_option(option: UciOption) -> UciOption:
+    """A line break would reach the engine as a command of its own, and fastchess
+    splits `option.<name>=<value>` at the first `=`."""
+    if not _OPTION_NAME_RE.fullmatch(option.name):
+        raise ValueError(f"invalid UCI option name {option.name!r}")
+    if not _OPTION_VALUE_RE.fullmatch(option.value):
+        raise ValueError(
+            f"invalid value {option.value!r} for UCI option {option.name!r}"
+        )
+    return option
+
+
+UciOptions = Annotated[
+    list[Annotated[UciOption, AfterValidator(_check_option)]], Field(max_length=200)
+]

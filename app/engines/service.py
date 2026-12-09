@@ -326,6 +326,7 @@ async def register_version(
         image_digest=digest,
         size_bytes=payload.size_bytes,
         blobs=await _image_blobs(repository, digest),
+        options=payload.options,
     )
     if payload.released_on is not None:
         doc.released_on = payload.released_on

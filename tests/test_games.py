@@ -31,6 +31,7 @@ async def _setup() -> tuple[dict[str, str], User, Engine, EngineVersion]:
         version="v1",
         image_repository="player/bot",
         image_digest="sha256:abc",
+        options=[],
     ).insert()
     return {"Authorization": f"Bearer {token}"}, user, engine, version
 
@@ -43,6 +44,7 @@ async def test_start_game_rejects_foreign_version() -> None:
         version="v1",
         image_repository="player/other",
         image_digest="sha256:def",
+        options=[],
     ).insert()
 
     async with AsyncClient(
@@ -85,7 +87,10 @@ async def test_start_game_resolves_versions_before_runner() -> None:
 
 
 async def _online_runner(
-    user: User, max_games: int, engine_memory_mb: int | None = None
+    user: User,
+    max_games: int,
+    engine_memory_mb: int | None = None,
+    protocol: str = ws_schemas.PROTOCOL,
 ) -> connections.RunnerConnection:
     doc = await Runner(
         id=uuid4(),
@@ -96,7 +101,10 @@ async def _online_runner(
         engine_memory_mb=engine_memory_mb,
     ).insert()
     conn = connections.mark_online(
-        doc.id, max_games=max_games, engine_memory_mb=engine_memory_mb
+        doc.id,
+        max_games=max_games,
+        protocol=protocol,
+        engine_memory_mb=engine_memory_mb,
     )
     dispatch.start_worker(conn)
     return conn
@@ -324,6 +332,92 @@ async def test_a_queued_game_the_runner_could_never_hold_is_aborted() -> None:
         assert aborted is not None
         assert aborted.status == GameStatus.ABORTED
         assert aborted.abort_reason == AbortReason.OVER_MEMORY_BUDGET
+    finally:
+        _cleanup(conn)
+
+
+async def test_each_engine_gets_the_uci_options_its_game_chose() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=1)
+    skill = {"name": "Skill Level", "value": "3"}
+    try:
+        async with _client() as client:
+            resp = await _start(
+                client, headers, engine, conn.runner_id, white_options=[skill]
+            )
+            game = (await client.get(f"/game/{resp.json()['id']}")).json()
+        cmd = conn.outbox.get_nowait()
+        assert isinstance(cmd, ws_schemas.StartGame)
+        assert cmd.white.options == [ws_schemas.UciOption(**skill)]
+        assert cmd.black.options == []
+        assert (game["white_options"], game["black_options"]) == ([skill], [])
+    finally:
+        _cleanup(conn)
+
+
+async def test_an_option_with_a_line_break_is_refused() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=1)
+    try:
+        async with _client() as client:
+            resp = await _start(
+                client,
+                headers,
+                engine,
+                conn.runner_id,
+                black_options=[{"name": "Hash", "value": "1\nquit"}],
+            )
+        assert resp.status_code == 422
+        assert await Game.find_all().count() == 0
+    finally:
+        _cleanup(conn)
+
+
+async def test_options_need_a_runner_that_knows_them() -> None:
+    headers, user, engine, _ = await _setup()
+    conn = await _online_runner(user, max_games=1, protocol="1.3")
+    try:
+        async with _client() as client:
+            resp = await _start(
+                client,
+                headers,
+                engine,
+                conn.runner_id,
+                white_options=[{"name": "Hash", "value": "32"}],
+            )
+            plain = await _start(client, headers, engine, conn.runner_id)
+        assert resp.status_code == 422
+        assert "upgrade" in resp.json()["error"]["message"]
+        assert plain.status_code == 200
+    finally:
+        _cleanup(conn)
+
+
+async def test_a_queued_game_with_options_on_an_older_runner_is_aborted() -> None:
+    """Its runner came back on a machineplay from before UCI options."""
+    _, user, engine, version = await _setup()
+    runner_id = uuid4()
+    doc = await games.build_game(
+        engine,
+        engine,
+        version,
+        version,
+        tc=TimeControl("10+0.1"),
+        creator=user,
+        white_memory_mb=64,
+        black_memory_mb=64,
+        runner_id=runner_id,
+        black_options=[ws_schemas.UciOption(name="Hash", value="32")],
+    ).insert()
+
+    conn = connections.mark_online(runner_id, max_games=1, protocol="1.3")
+    dispatch.start_worker(conn)
+    try:
+        await signals.drain()
+        aborted = await Game.get(doc.id)
+        assert aborted is not None
+        assert aborted.status == GameStatus.ABORTED
+        assert aborted.abort_reason == AbortReason.OPTIONS_UNSUPPORTED
     finally:
         _cleanup(conn)
 

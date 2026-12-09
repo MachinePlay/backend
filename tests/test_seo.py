@@ -25,7 +25,11 @@ async def _engine() -> Engine:
     user = await User(github_id=1, login="ada").insert()
     engine = await Engine(name="bot", owner=user, owner_login="ada").insert()
     await EngineVersion(
-        engine=engine, version="v1", image_repository="ada/bot", image_digest="sha256:a"
+        engine=engine,
+        version="v1",
+        image_repository="ada/bot",
+        image_digest="sha256:a",
+        options=[],
     ).insert()
     return engine
 

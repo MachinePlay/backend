@@ -338,7 +338,11 @@ async def test_the_reaper_spares_an_online_runner(runner: FakeRunner) -> None:
 async def _queued(fake: FakeRunner) -> Game:
     engine = await Engine(name="q", owner=fake.user, owner_login="ada").insert()
     version = await EngineVersion(
-        engine=engine, version="v1", image_repository="ada/q", image_digest="sha256:a"
+        engine=engine,
+        version="v1",
+        image_repository="ada/q",
+        image_digest="sha256:a",
+        options=[],
     ).insert()
     return await factories.game(
         engine,

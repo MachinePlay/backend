@@ -53,6 +53,7 @@ async def _engine(user: User, name: str, digest: str | None = None) -> Engine:
         version="v1",
         image_repository=f"{user.login}/{name}",
         image_digest=digest or f"sha256:{name}",
+        options=[],
     ).insert()
     return engine
 

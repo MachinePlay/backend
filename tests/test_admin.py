@@ -35,6 +35,7 @@ async def _engine(owner: User, name: str, *versions: dict[str, int]) -> Engine:
             version=f"v{i}",
             image_repository=f"{owner.login}/{name}",
             image_digest=f"sha256:{name}{i}",
+            options=[],
             blobs=blobs,
         ).insert()
     return engine

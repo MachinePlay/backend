@@ -44,6 +44,7 @@ async def _engine_with_version(
         version="v1",
         image_repository=repository or f"{owner.login}/{name}",
         image_digest=digest,
+        options=[],
     ).insert()
     return engine
 
@@ -282,12 +283,14 @@ async def test_delete_engine_keeps_manifests_other_versions_still_reference(
         version="v1",
         image_repository="alice/sf",
         image_digest="sha256:shared",
+        options=[],
     ).insert()
     await EngineVersion(
         engine=(await Engine.find_one(Engine.name == "sf")),
         version="v2",
         image_repository="alice/sf",
         image_digest="sha256:unique",
+        options=[],
     ).insert()
 
     async with _client(as_user=alice) as client:
@@ -322,6 +325,7 @@ async def test_transfer_engine_moves_versions_images_and_games(
         version="v2",
         image_repository="alice/sf",
         image_digest="sha256:bbb",
+        options=[],
     ).insert()
     other = await _engine_with_version(alice, "lc0")
     game = await _game(engine, other, GameStatus.ENDED).insert()
@@ -478,6 +482,7 @@ async def test_rename_version_rejects_bad_labels_and_clashes() -> None:
         version="v2",
         image_repository="alice/sf",
         image_digest="sha256:bbb",
+        options=[],
     ).insert()
     foreign = await _only_version(await _engine_with_version(alice, "lc0"))
 
@@ -504,7 +509,7 @@ async def test_rename_version_rejects_bad_labels_and_clashes() -> None:
     assert unchanged is not None and unchanged.version == "v1"
 
 
-async def _upload(user: User, version: str, **extra: str) -> Response:
+async def _upload(user: User, version: str, **extra: Any) -> Response:
     token = await mint_token(user)
     async with _client() as client:
         return await client.post(
@@ -515,6 +520,7 @@ async def _upload(user: User, version: str, **extra: str) -> Response:
                 "version": version,
                 "repository": f"{user.login}/sf",
                 "digest": "sha256:" + "a" * 64,
+                "options": [],
                 "size_bytes": 1,
                 **extra,
             },
@@ -568,6 +574,7 @@ async def test_concurrent_version_renames_to_one_label_conflict() -> None:
         version="v2",
         image_repository="alice/sf",
         image_digest="sha256:bbb",
+        options=[],
     ).insert()
 
     async with _client(as_user=alice) as client:
@@ -611,6 +618,7 @@ async def test_delete_version_owner(manifest_deletes: list[tuple[str, str]]) -> 
         version="v2",
         image_repository="alice/sf",
         image_digest="sha256:bbb",
+        options=[],
     ).insert()
     played = await _game(engine, other, GameStatus.ENDED, white_version=old).insert()
 
@@ -660,6 +668,7 @@ async def test_delete_version_blocked_while_its_own_games_are_active(
         version="v2",
         image_repository="alice/sf",
         image_digest="sha256:bbb",
+        options=[],
     ).insert()
     await _game(other, engine, GameStatus.PENDING, black_version=entered).insert()
 
@@ -683,6 +692,7 @@ async def test_delete_version_keeps_manifest_another_version_still_references(
         version="v2",
         image_repository="alice/sf",
         image_digest="sha256:shared",
+        options=[],
     ).insert()
 
     async with _client(as_user=alice) as client:
@@ -723,6 +733,7 @@ async def test_register_version_rejects_a_label_that_is_not_tag_shaped() -> None
         "version": "release 1",
         "repository": "alice/sf",
         "digest": "sha256:" + "a" * 64,
+        "options": [],
     }
 
     async with _client() as client:
@@ -846,6 +857,7 @@ async def test_engine_detail_sizes_versions_by_the_blobs_they_add() -> None:
             version=f"v{i + 1}",
             image_repository="alice/sf",
             image_digest=f"sha256:{i}",
+            options=[],
             blobs=blobs,
             created_at=start + timedelta(minutes=i),
         ).insert()
@@ -874,6 +886,7 @@ async def test_versions_order_by_release_date() -> None:
             version=label,
             image_repository="alice/sf",
             image_digest=f"sha256:{i}",
+            options=[],
             blobs={"base": 100, label: 10},
             released_on=released,
             created_at=start + timedelta(minutes=i),
@@ -901,6 +914,19 @@ async def test_register_version_with_its_release_date() -> None:
     assert future.status_code == 422
     [version] = await EngineVersion.find_all().to_list()
     assert (version.version, version.released_on) == ("8", date(2016, 11, 1))
+
+
+async def test_register_version_records_its_declared_options() -> None:
+    alice = await User(github_id=1, login="alice").insert()
+    hash_option = {"name": "Hash", "type": "spin", "default": "16", "min": 1, "max": 64}
+
+    assert (await _upload(alice, "1", options=[hash_option])).status_code == 200
+    missing = await _upload(alice, "2", options=None)
+
+    assert missing.status_code == 422
+    async with _client() as client:
+        detail = (await client.get("/user/alice/sf")).json()
+    assert detail["versions"][0]["options"] == [hash_option | {"vars": []}]
 
 
 async def test_edit_version_release_date() -> None:

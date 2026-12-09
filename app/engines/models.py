@@ -2,6 +2,7 @@ from datetime import date, datetime
 from typing import ClassVar
 
 from beanie import Link, SortDirection
+from machineplay.uci import EngineOption
 from pydantic import Field
 from pymongo import ASCENDING, IndexModel
 
@@ -50,6 +51,8 @@ class EngineVersion(UUIDDocument):
     # Compressed size of each registry blob (config and layers) by digest,
     # read from the manifest at registration. Versions share blobs.
     blobs: dict[str, int] = Field(default_factory=dict)
+    # Declared in its reply to `uci`, as the upload's smoke test read it.
+    options: list[EngineOption]
     # Only categories the version has rated games in.
     ratings: dict[RatingCategory, Rating] = Field(default_factory=dict)
     released_on: date = Field(default_factory=lambda: utcnow().date())

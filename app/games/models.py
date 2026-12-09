@@ -4,7 +4,7 @@ from typing import ClassVar
 from uuid import UUID
 
 from beanie import Link
-from machineplay.schemas import SearchInfo, UciLine
+from machineplay.schemas import SearchInfo, UciLine, UciOption
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
@@ -49,6 +49,10 @@ class AbortReason(StrEnum):
     WALLCLOCK_TIMEOUT = auto()
     ENGINE_FAILED = auto()
     RUNNER_ERROR = auto()
+    # The engine doesn't have a chosen option, or refused its value.
+    INVALID_OPTION = auto()
+    # The runner's machineplay predates UCI options.
+    OPTIONS_UNSUPPORTED = auto()
     # The engines' limits add up to more than the runner lets engines hold.
     OVER_MEMORY_BUDGET = auto()
 
@@ -98,6 +102,9 @@ class GameFields(BaseModel):
     # Each engine's memory limit in MiB, chosen by the game's creator.
     white_memory_mb: int
     black_memory_mb: int
+    # UCI options the creator chose, set before the game.
+    white_options: list[UciOption] = Field(default_factory=list)
+    black_options: list[UciOption] = Field(default_factory=list)
     # `tournament_seq` is the game's index in the pairing order (interleaved by
     # round). Pairings are inserted in one batch, so `created_at` can't order them.
     tournament: Link[Tournament] | None = None

@@ -214,6 +214,7 @@ async def test_register_engine_rejects_bad_names() -> None:
                     "version": "v1",
                     "repository": "uploader/bot",
                     "digest": "sha256:" + "a" * 64,
+                    "options": [],
                 },
             )
             assert resp.status_code == 422, bad
@@ -227,6 +228,7 @@ async def test_register_engine_rejects_bad_names() -> None:
                 "version": "v1",
                 "repository": "uploader/mybot",
                 "digest": "sha256:" + "a" * 64,
+                "options": [],
             },
         )
     assert ok.status_code == 200

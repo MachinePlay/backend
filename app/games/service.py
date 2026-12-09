@@ -3,7 +3,10 @@ runner, whose dispatch worker (`runners/dispatch.py`) starts it."""
 
 import logging
 import random
+from collections.abc import Sequence
 from uuid import UUID
+
+from machineplay.schemas import UciOption
 
 from app import signals
 from app.books import service as books
@@ -39,6 +42,8 @@ def build_game(
     tournament: Tournament | None = None,
     tournament_seq: int | None = None,
     rated: bool = False,
+    white_options: Sequence[UciOption] = (),
+    black_options: Sequence[UciOption] = (),
     book: str | None = None,
     opening_moves: list[str] | None = None,
 ) -> Game:
@@ -63,6 +68,8 @@ def build_game(
         tc=tc,
         white_memory_mb=white_memory_mb,
         black_memory_mb=black_memory_mb,
+        white_options=list(white_options),
+        black_options=list(black_options),
     )
 
 
@@ -78,6 +85,7 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
 
     runner = connections.get_available(payload.runner_id)
     runner.check_memory(payload.white_memory_mb + payload.black_memory_mb)
+    runner.check_options(payload.white_options, payload.black_options)
     queued = await Game.find(
         Game.status == GameStatus.PENDING,
         ref_field(Game.tournament) == None,
@@ -100,6 +108,8 @@ async def start_game(user: User, payload: StartGameRequest) -> StartGameResponse
         creator=user,
         white_memory_mb=payload.white_memory_mb,
         black_memory_mb=payload.black_memory_mb,
+        white_options=payload.white_options,
+        black_options=payload.black_options,
         runner_id=runner.runner_id,
         book=book.slug if book is not None else None,
         opening_moves=opening,

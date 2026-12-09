@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from machineplay.schemas import SearchInfo, UciLine
+from machineplay.schemas import SearchInfo, UciLine, UciOption
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.books import service as books
@@ -11,6 +11,7 @@ from app.fields import (
     EngineMemory,
     PlayableTimeControl,
     TimeControl,
+    UciOptions,
 )
 from app.games.models import GameStatus, Score
 from app.ratings import service as ratings
@@ -30,6 +31,8 @@ class StartGameRequest(BaseModel):
     book: str = books.DEFAULT_SLUG
     white_memory_mb: EngineMemory = DEFAULT_ENGINE_MEMORY_MB
     black_memory_mb: EngineMemory = DEFAULT_ENGINE_MEMORY_MB
+    white_options: UciOptions = Field(default_factory=list)
+    black_options: UciOptions = Field(default_factory=list)
 
 
 class StartGameResponse(ResponseModel):
@@ -60,6 +63,8 @@ class GameOut(ResponseModel):
     tc: TimeControl
     white_memory_mb: int
     black_memory_mb: int
+    white_options: list[UciOption]
+    black_options: list[UciOption]
     creator_id: UUID
     runner_id: UUID | None = None
     tournament_id: UUID | None = None

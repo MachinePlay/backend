@@ -69,6 +69,7 @@ async def test_invalid_fields_are_named_and_not_echoed() -> None:
         "version": "v1",
         "repository": "alice/bot",
         "digest": "sha256:" + "a" * 64,
+        "options": [],
         "size_bytes": -123456,
     }
     async with _client(headers) as client:
@@ -116,6 +117,7 @@ async def test_register_rejects_bad_fields_without_creating_the_engine(
         "version": "v1",
         "repository": "alice/bot",
         "digest": "sha256:" + "a" * 64,
+        "options": [],
     }
     async with _client(headers) as client:
         resp = await client.post("/engine/register", json=body | bad)
@@ -186,7 +188,11 @@ async def test_game_references_that_do_not_resolve_are_invalid() -> None:
     empty = await Engine(name="empty", owner=alice, owner_login="alice").insert()
     playable = await Engine(name="sf", owner=alice, owner_login="alice").insert()
     await EngineVersion(
-        engine=playable, version="v1", image_repository="alice/sf", image_digest="d"
+        engine=playable,
+        version="v1",
+        image_repository="alice/sf",
+        image_digest="d",
+        options=[],
     ).insert()
 
     async with _client(headers) as client:

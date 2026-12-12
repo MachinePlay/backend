@@ -426,7 +426,7 @@ sequenceDiagram
 
 | Fault | What happens |
 | --- | --- |
-| Ctrl-C, SIGTERM | Drains: sends `draining`, refuses `start_game`, exits once every game has ended and its result is acknowledged. fastchess and `docker` run in sessions of their own, so the terminal's Ctrl-C doesn't reach them **[ran]** |
+| Ctrl-C, SIGTERM | Drains: sends `draining`, refuses `start_game`, exits once every game has ended and its result is acknowledged, or once every game has ended while the backend is unreachable: reconnecting then aborts the unacknowledged ones as `runner_restarted`, rather than waiting on a backend that a system shutdown stopped too. fastchess and `docker` run in sessions of their own, so the terminal's Ctrl-C doesn't reach them **[ran]** |
 | A second Ctrl-C or SIGTERM | Games cancelled, containers removed, exit; reconnecting aborts them as `runner_restarted`. `uv run` forwards the terminal's Ctrl-C to a runner that already got it, so a repeat within a second counts once **[ran]** |
 | systemd stop/restart | `KillMode=mixed`: SIGTERM to uv alone, which forwards it, so the runner drains; SIGKILL to the rest after `TimeoutStopSec` (1 h), and the next start sweeps the containers |
 | `kill`, OOM, SIGKILL of the runner alone | fastchess and the containers play on as orphans until the next start removes the containers labelled with its runner id; fastchess then exits. Its games are aborted as `runner_restarted` **[ran]** |
@@ -460,4 +460,4 @@ sequenceDiagram
 | `backend: just deploy` | nothing lost: games play on, runners reconnect within seconds and resume them, pages wait out the restart on the socket. The official runner is *not* restarted: it keeps old code against a new backend |
 | `machineplay: just deploy` | nothing lost: pulls, then `restart --no-block`s the official runner, which drains and comes back on the new code once its games end (`just logs` shows when). The backend isn't restarted: its deploy already pulled the same `machineplay` (P8) |
 | PyPI release | nothing, until a volunteer upgrades |
-| `malganis: just deploy` | nothing, unless nginx, Mongo or Docker restarts. A change to the runner's unit restarts it, and the switch waits for its drain |
+| `malganis: just deploy` | nothing, unless nginx, Mongo or Docker restarts (a nixpkgs bump restarts all three, and Docker's restart kills the engines). The runner's unit has `restartIfChanged = false`: a switch leaves it running, and it takes the new unit at its next restart |

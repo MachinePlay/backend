@@ -94,6 +94,28 @@ async def test_usage_by_user() -> None:
     assert {c["name"] for c in body["mongo"]["collections"]} >= {"Game", "User"}
 
 
+async def test_users_newest_first() -> None:
+    admin = await User(
+        github_id=1, github_login="Alice", login="alice", is_admin=True
+    ).insert()
+    await User(github_id=2, github_login="bobby", login="bob").insert()
+    headers = {"Authorization": f"Bearer {await mint_token(admin)}"}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.get("/admin/users", headers=headers)
+    assert resp.status_code == 200
+    assert [(u["login"], u["github_login"]) for u in resp.json()] == [
+        ("bob", "bobby"),
+        ("alice", "Alice"),
+    ]
+
+
+async def test_disk_usage_waits_to_be_asked() -> None:
+    assert not host.disk_usage().measuring
+    assert host._measuring is None
+
+
 async def test_disk_usage_measures_existing_paths(tmp_path: Path) -> None:
     (tmp_path / "blob").write_bytes(b"x" * 100_000)
 

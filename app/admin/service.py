@@ -5,6 +5,7 @@ from uuid import UUID
 
 from app.admin import docker, host
 from app.admin.schemas import (
+    AdminUserOut,
     CollectionOut,
     EngineUsageOut,
     MongoOut,
@@ -19,6 +20,11 @@ from app.runners.models import Runner
 from app.tournaments.models import Tournament
 from app.users.deletion import DELETED_LOGIN
 from app.users.models import User
+
+
+async def users() -> list[AdminUserOut]:
+    rows = await User.find_all().sort("-created_at").to_list()
+    return [AdminUserOut.model_validate(u, from_attributes=True) for u in rows]
 
 
 async def resources() -> ResourcesOut:

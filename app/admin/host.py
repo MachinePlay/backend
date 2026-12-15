@@ -3,7 +3,7 @@ import logging
 import os
 import shutil
 import socket
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from app.admin.schemas import (
@@ -20,7 +20,6 @@ from app.documents import utcnow
 logger = logging.getLogger(__name__)
 
 SYSTEM_SLICE = Path("/sys/fs/cgroup/system.slice")
-DU_MAX_AGE = timedelta(hours=1)
 DU_TIMEOUT = 600
 
 _sizes: dict[str, int | None] = {}
@@ -77,9 +76,6 @@ def _services() -> list[ServiceMemoryOut]:
 
 
 def disk_usage() -> DiskUsageOut:
-    """The last `du`, starting a fresh one when it is over an hour old."""
-    if _measured_at is None or utcnow() - _measured_at > DU_MAX_AGE:
-        measure()
     return DiskUsageOut(
         paths=[
             PathSizeOut(path=str(p), bytes=_sizes.get(str(p)))

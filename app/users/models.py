@@ -12,6 +12,8 @@ class User(UUIDDocument):
     # None for a service account (`python -m app.service_account`), which
     # nobody signs in to.
     github_id: int | None = None
+    # Refreshed at each sign-in: GitHub logins can be renamed.
+    github_login: str | None = None
     login: Annotated[str, Indexed(unique=True)]
     name: str | None = None
     avatar_url: str = ""

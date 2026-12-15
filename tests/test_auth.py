@@ -68,6 +68,7 @@ async def test_register_creates_user_and_logs_in() -> None:
 
     user = await User.find_one(User.github_id == 4242)
     assert user is not None and user.login == "my-handle"
+    assert user.github_login == "NewUser"
 
 
 async def test_register_rejects_invalid_and_taken_handles() -> None:

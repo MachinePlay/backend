@@ -126,3 +126,14 @@ class ResourcesOut(ResponseModel):
     mongo: MongoOut
     users: list[UserUsageOut]
     engines: list[EngineUsageOut]
+
+
+class AdminUserOut(ResponseModel):
+    login: str
+    name: str | None
+    avatar_url: str
+    # None for a service account, and until a user signs in after the login
+    # was first recorded.
+    github_login: str | None
+    is_admin: bool
+    created_at: datetime

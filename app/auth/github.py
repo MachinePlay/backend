@@ -97,6 +97,7 @@ async def complete_github_login(session: Session, code: str, state: str) -> str:
         return f"{settings.frontend_url}/register"
 
     # The handle is never overwritten from GitHub.
+    user.github_login = gh["login"]
     user.name = gh.get("name")
     user.avatar_url = gh.get("avatar_url", "")
     await user.save()
@@ -126,6 +127,7 @@ async def register(session: Session, requested_login: str) -> User:
     login = requested_login.strip().lower()
     user = User(
         github_id=pending["github_id"],
+        github_login=pending["login"],
         login=login,
         name=pending.get("name"),
         avatar_url=pending.get("avatar_url", ""),
